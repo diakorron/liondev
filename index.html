@@ -3,66 +3,614 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>liondev.bond — Сайт работает!</title>
+  <meta name="theme-color" content="#071122" />
+  <meta name="description" content="lion_dev — Telegram" />
+  <title>lion_dev</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23081426'/%3E%3Cg stroke='%23bae6fd' stroke-width='3' stroke-linecap='round' fill='none'%3E%3Cline x1='32' y1='10' x2='32' y2='54'/%3E%3Cline x1='13' y1='21' x2='51' y2='43'/%3E%3Cline x1='51' y1='21' x2='13' y2='43'/%3E%3Cpolyline points='26,15 32,21 38,15'/%3E%3Cpolyline points='26,49 32,43 38,49'/%3E%3C/g%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;500;600&display=swap"
+    rel="stylesheet"
+  />
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --sky-top: #040914;
+      --sky-mid: #0a192f;
+      --sky-low: #143254;
+      --ice-100: #f0f9ff;
+      --ice-200: #bae6fd;
+      --ice-300: #7dd3fc;
+      --ice-400: #38bdf8;
+      --glass-bg: rgba(12, 28, 52, 0.42);
+      --glass-border: rgba(186, 230, 253, 0.24);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
     body {
-      min-height: 100vh;
-      display: flex;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    body {
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      font-family: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--ice-100);
+      background:
+        radial-gradient(ellipse 90% 60% at 50% 105%, rgba(56, 189, 248, 0.18), transparent 65%),
+        radial-gradient(circle at 80% 18%, rgba(186, 230, 253, 0.14), transparent 32%),
+        linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 52%, var(--sky-low) 100%);
+      position: relative;
+      padding: 24px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Aurora Borealis */
+    .aurora {
+      position: fixed;
+      inset: -20% -15% 30% -15%;
+      pointer-events: none;
+      z-index: 0;
+      filter: blur(56px);
+      opacity: 0.65;
+      overflow: hidden;
+    }
+
+    .aurora__ribbon {
+      position: absolute;
+      border-radius: 50%;
+      mix-blend-mode: screen;
+      will-change: transform, opacity;
+    }
+
+    .aurora__ribbon--one {
+      width: 72vw;
+      height: 36vh;
+      top: 4%;
+      left: 6%;
+      background: radial-gradient(
+        ellipse at center,
+        rgba(103, 232, 249, 0.42) 0%,
+        rgba(56, 189, 248, 0.22) 45%,
+        transparent 75%
+      );
+      animation: auroraDriftOne 18s ease-in-out infinite alternate;
+    }
+
+    .aurora__ribbon--two {
+      width: 64vw;
+      height: 30vh;
+      top: 12%;
+      right: 4%;
+      background: radial-gradient(
+        ellipse at center,
+        rgba(167, 243, 208, 0.26) 0%,
+        rgba(129, 140, 248, 0.24) 48%,
+        transparent 75%
+      );
+      animation: auroraDriftTwo 22s ease-in-out infinite alternate;
+    }
+
+    /* Winter Moon */
+    .moon {
+      position: fixed;
+      top: clamp(28px, 7vh, 72px);
+      right: clamp(28px, 9vw, 120px);
+      width: clamp(46px, 6vw, 72px);
+      height: clamp(46px, 6vw, 72px);
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #ffffff 0%, #e0f2fe 55%, #bae6fd 100%);
+      box-shadow:
+        0 0 28px rgba(224, 242, 254, 0.7),
+        0 0 75px rgba(125, 211, 252, 0.35),
+        0 0 140px rgba(56, 189, 248, 0.2);
+      opacity: 0.92;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    /* Twinkling Stars */
+    .stars {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .star {
+      position: absolute;
+      border-radius: 50%;
+      background: #f0f9ff;
+      box-shadow: 0 0 6px rgba(186, 230, 253, 0.9);
+      animation: twinkle var(--dur, 4s) ease-in-out infinite;
+      animation-delay: var(--delay, 0s);
+    }
+
+    /* Snowy Mountain Horizon */
+    .landscape {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: 100%;
+      height: clamp(140px, 28vh, 290px);
+      pointer-events: none;
+      z-index: 2;
+      display: block;
+    }
+
+    /* Falling Snow Canvas */
+    #snow-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    /* Frosted Glass Card */
+    .card {
+      position: relative;
+      z-index: 4;
+      width: min(380px, 100%);
+      padding: 44px 32px 40px;
+      border-radius: 28px;
+      text-align: center;
+      background:
+        linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(186, 230, 253, 0.04) 48%, rgba(12, 28, 52, 0.45) 100%),
+        var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(20px) saturate(140%);
+      -webkit-backdrop-filter: blur(20px) saturate(140%);
+      box-shadow:
+        0 28px 70px rgba(2, 8, 23, 0.65),
+        0 0 40px rgba(56, 189, 248, 0.12),
+        inset 0 1px 0 rgba(255, 255, 255, 0.35),
+        inset 0 -1px 0 rgba(125, 211, 252, 0.12);
+      animation: cardReveal 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .card::before {
+      content: "";
+      position: absolute;
+      inset: -1px;
+      border-radius: inherit;
+      padding: 1px;
+      background: linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.55) 0%,
+        rgba(186, 230, 253, 0.12) 38%,
+        rgba(56, 189, 248, 0.06) 68%,
+        rgba(224, 242, 254, 0.35) 100%
+      );
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
+    }
+
+    .snowflake-emblem {
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 22px;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(186, 230, 253, 0.22), rgba(56, 189, 248, 0.04));
+      border: 1px solid rgba(224, 242, 254, 0.26);
+      box-shadow: 0 0 28px rgba(125, 211, 252, 0.25);
+    }
+
+    .snowflake-emblem svg {
+      width: 28px;
+      height: 28px;
+      color: var(--ice-100);
+      filter: drop-shadow(0 0 8px rgba(186, 230, 253, 0.75));
+      animation: gentleSpin 26s linear infinite;
+    }
+
+    h1 {
+      font-size: clamp(28px, 6vw, 34px);
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      margin-bottom: 8px;
+      background: linear-gradient(180deg, #ffffff 15%, #bae6fd 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      filter: drop-shadow(0 2px 12px rgba(125, 211, 252, 0.22));
+    }
+
+    .subtitle {
+      font-size: 14px;
+      font-weight: 300;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: rgba(224, 242, 254, 0.68);
+      margin-bottom: 30px;
+    }
+
+    /* Single Winter Telegram Button */
+    .tg-btn {
+      position: relative;
+      display: inline-flex;
       align-items: center;
       justify-content: center;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: radial-gradient(circle at top, #1b2436, #0b0f19 70%);
-      color: #f3f4f6;
-      padding: 24px;
-    }
-    .card {
-      max-width: 520px;
+      gap: 11px;
       width: 100%;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 20px;
-      padding: 40px 32px;
-      text-align: center;
-      backdrop-filter: blur(12px);
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
-    }
-    .badge {
-      display: inline-block;
-      padding: 6px 14px;
-      border-radius: 999px;
-      background: rgba(16, 185, 129, 0.15);
-      color: #34d399;
-      font-size: 13px;
-      font-weight: 600;
-      margin-bottom: 20px;
-      border: 1px solid rgba(52, 211, 153, 0.3);
-    }
-    h1 {
-      font-size: 32px;
-      font-weight: 700;
-      margin-bottom: 12px;
-      letter-spacing: -0.02em;
-    }
-    p {
-      color: #9ca3af;
-      line-height: 1.6;
+      padding: 15px 24px;
+      border-radius: 16px;
+      text-decoration: none;
+      color: #06182c;
       font-size: 16px;
-    }
-    .domain {
-      color: #60a5fa;
       font-weight: 600;
+      letter-spacing: 0.01em;
+      background: linear-gradient(135deg, #f0f9ff 0%, #bae6fd 52%, #7dd3fc 100%);
+      border: 1px solid rgba(255, 255, 255, 0.75);
+      box-shadow:
+        0 10px 28px rgba(56, 189, 248, 0.34),
+        0 2px 6px rgba(2, 8, 23, 0.25),
+        inset 0 1px 1px rgba(255, 255, 255, 0.9);
+      overflow: hidden;
+      transition:
+        transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 0.26s ease,
+        filter 0.26s ease;
+    }
+
+    .tg-btn::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -120%;
+      width: 70%;
+      height: 100%;
+      background: linear-gradient(
+        110deg,
+        transparent 0%,
+        rgba(255, 255, 255, 0.72) 50%,
+        transparent 100%
+      );
+      transform: skewX(-20deg);
+      transition: left 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+
+    .tg-btn:hover {
+      transform: translateY(-2px);
+      box-shadow:
+        0 16px 36px rgba(56, 189, 248, 0.48),
+        0 0 22px rgba(224, 242, 254, 0.45),
+        inset 0 1px 1px rgba(255, 255, 255, 1);
+      filter: brightness(1.03);
+    }
+
+    .tg-btn:hover::after {
+      left: 145%;
+    }
+
+    .tg-btn:active {
+      transform: translateY(0) scale(0.985);
+    }
+
+    .tg-btn:focus-visible {
+      outline: 2px solid #e0f2fe;
+      outline-offset: 4px;
+    }
+
+    .tg-btn svg {
+      width: 20px;
+      height: 20px;
+      flex-shrink: 0;
+      transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .tg-btn:hover svg {
+      transform: translate(2px, -1px);
+    }
+
+    @keyframes auroraDriftOne {
+      0% {
+        transform: translate3d(-4%, 0, 0) rotate(-4deg) scale(1);
+      }
+      100% {
+        transform: translate3d(8%, 4%, 0) rotate(5deg) scale(1.12);
+      }
+    }
+
+    @keyframes auroraDriftTwo {
+      0% {
+        transform: translate3d(4%, -2%, 0) rotate(4deg) scale(1.06);
+      }
+      100% {
+        transform: translate3d(-7%, 5%, 0) rotate(-6deg) scale(0.96);
+      }
+    }
+
+    @keyframes twinkle {
+      0%, 100% {
+        opacity: 0.25;
+        transform: scale(0.85);
+      }
+      50% {
+        opacity: 0.95;
+        transform: scale(1.2);
+      }
+    }
+
+    @keyframes gentleSpin {
+      from {
+        transform: rotate(0deg);
+      }
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    @keyframes cardReveal {
+      from {
+        opacity: 0;
+        transform: translateY(18px) scale(0.97);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .aurora__ribbon,
+      .star,
+      .snowflake-emblem svg,
+      .card {
+        animation: none !important;
+      }
+      .tg-btn,
+      .tg-btn::after,
+      .tg-btn svg {
+        transition: none !important;
+      }
     }
   </style>
 </head>
 <body>
+  <div class="aurora" aria-hidden="true">
+    <div class="aurora__ribbon aurora__ribbon--one"></div>
+    <div class="aurora__ribbon aurora__ribbon--two"></div>
+  </div>
+
+  <div class="moon" aria-hidden="true"></div>
+  <div class="stars" id="stars" aria-hidden="true"></div>
+
+  <svg
+    class="landscape"
+    viewBox="0 0 1440 320"
+    preserveAspectRatio="none"
+    aria-hidden="true"
+  >
+    <defs>
+      <linearGradient id="farPeak" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#1e426e" stop-opacity="0.72" />
+        <stop offset="100%" stop-color="#0a1c36" stop-opacity="0.92" />
+      </linearGradient>
+      <linearGradient id="midPeak" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#16355a" stop-opacity="0.92" />
+        <stop offset="100%" stop-color="#071326" stop-opacity="1" />
+      </linearGradient>
+      <linearGradient id="snowCap" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.55" />
+        <stop offset="100%" stop-color="#7dd3fc" stop-opacity="0" />
+      </linearGradient>
+      <linearGradient id="frontDrift" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#cfe9fb" stop-opacity="0.22" />
+        <stop offset="28%" stop-color="#0b1f3a" stop-opacity="0.96" />
+        <stop offset="100%" stop-color="#040b18" stop-opacity="1" />
+      </linearGradient>
+    </defs>
+
+    <!-- Distant snowy peaks -->
+    <path
+      d="M0,255 L140,145 L265,215 L430,105 L615,210 L795,120 L975,205 L1160,92 L1335,190 L1440,140 L1440,320 L0,320 Z"
+      fill="url(#farPeak)"
+    />
+    <path
+      d="M430,105 L385,152 L420,145 L442,160 L476,144 Z M1160,92 L1116,138 L1148,132 L1172,148 L1206,130 Z M795,120 L758,158 L788,152 L808,164 L836,150 Z"
+      fill="url(#snowCap)"
+    />
+
+    <!-- Mid mountain ridge -->
+    <path
+      d="M0,275 L180,195 L340,250 L545,175 L740,248 L955,168 L1145,240 L1320,188 L1440,235 L1440,320 L0,320 Z"
+      fill="url(#midPeak)"
+    />
+
+    <!-- Foreground snow bank -->
+    <path
+      d="M0,272 Q220,234 450,266 T940,258 T1440,264 L1440,320 L0,320 Z"
+      fill="url(#frontDrift)"
+    />
+  </svg>
+
+  <canvas id="snow-canvas" aria-hidden="true"></canvas>
+
   <main class="card">
-    <div class="badge">● Online</div>
-    <h1>Привет, <span class="domain">liondev.bond</span>!</h1>
-    <p>
-      Тестовая страница успешно развёрнута на GitHub Pages.<br />
-      Никаких лишних бейджей — чистый и быстрый сайт.
-    </p>
+    <div class="snowflake-emblem" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="12" y1="2" x2="12" y2="22" />
+        <line x1="3.34" y1="7" x2="20.66" y2="17" />
+        <line x1="20.66" y1="7" x2="3.34" y2="17" />
+        <polyline points="9.5,4.5 12,7 14.5,4.5" />
+        <polyline points="9.5,19.5 12,17 14.5,19.5" />
+        <polyline points="4.5,10.5 7.5,9.5 7,6.5" />
+        <polyline points="19.5,13.5 16.5,14.5 17,17.5" />
+        <polyline points="17,6.5 16.5,9.5 19.5,10.5" />
+        <polyline points="7,17.5 7.5,14.5 4.5,13.5" />
+      </svg>
+    </div>
+
+    <h1>lion_dev</h1>
+    <p class="subtitle">Winter Edition</p>
+
+    <a
+      class="tg-btn"
+      href="https://t.me/lion_dev"
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Перейти в Telegram t.me/lion_dev"
+    >
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M21.93 4.35a1.25 1.25 0 0 0-1.33-.18L2.95 11.4a1.2 1.2 0 0 0 .06 2.24l4.52 1.56 1.72 5.31a1 1 0 0 0 1.66.41l2.58-2.48 4.41 3.25a1.25 1.25 0 0 0 1.96-.74l2.74-15.2a1.25 1.25 0 0 0-.67-1.4ZM9.74 15.05l8.36-7.4-6.48 8.95-.29 2.75-1.15-3.55-3.44-1.18 11.86-4.88-8.86 5.31Z" />
+      </svg>
+      <span>t.me/lion_dev</span>
+    </a>
   </main>
+
+  <script>
+    (() => {
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      // Subtle twinkling stars in upper sky
+      const starsContainer = document.getElementById("stars");
+      const starCount = 42;
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < starCount; i++) {
+        const star = document.createElement("span");
+        star.className = "star";
+        const size = (Math.random() * 2 + 1).toFixed(1);
+        star.style.width = `${size}px`;
+        star.style.height = `${size}px`;
+        star.style.left = `${(Math.random() * 100).toFixed(2)}%`;
+        star.style.top = `${(Math.random() * 58).toFixed(2)}%`;
+        star.style.setProperty("--dur", `${(2.8 + Math.random() * 4.2).toFixed(2)}s`);
+        star.style.setProperty("--delay", `${(Math.random() * 4).toFixed(2)}s`);
+        frag.appendChild(star);
+      }
+      starsContainer.appendChild(frag);
+
+      // Multi-layer snowfall canvas
+      const canvas = document.getElementById("snow-canvas");
+      const ctx = canvas.getContext("2d");
+      let width = 0;
+      let height = 0;
+      let flakes = [];
+      let pointerWind = 0;
+      let targetWind = 0;
+
+      const createFlake = (randomY = false) => {
+        const depth = Math.random(); // 0 = far, 1 = close
+        return {
+          x: Math.random() * width,
+          y: randomY ? Math.random() * height : -12,
+          r: 0.9 + depth * 3.1,
+          speedY: 0.35 + depth * 1.35,
+          drift: 0.25 + depth * 0.65,
+          phase: Math.random() * Math.PI * 2,
+          phaseSpeed: 0.008 + Math.random() * 0.015,
+          alpha: 0.28 + depth * 0.62,
+          depth,
+        };
+      };
+
+      const resize = () => {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const count = Math.min(130, Math.max(55, Math.floor((width * height) / 13500)));
+        flakes = Array.from({ length: count }, () => createFlake(true));
+      };
+
+      const drawStaticSnow = () => {
+        ctx.clearRect(0, 0, width, height);
+        for (const f of flakes) {
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(240, 249, 255, ${f.alpha})`;
+          ctx.fill();
+        }
+      };
+
+      let rafId = null;
+      const tick = () => {
+        ctx.clearRect(0, 0, width, height);
+        pointerWind += (targetWind - pointerWind) * 0.03;
+
+        for (const f of flakes) {
+          f.phase += f.phaseSpeed;
+          f.y += f.speedY;
+          f.x += Math.sin(f.phase) * f.drift + pointerWind * (0.4 + f.depth * 1.2);
+
+          if (f.y > height + 10) {
+            f.y = -10;
+            f.x = Math.random() * width;
+          }
+          if (f.x > width + 10) f.x = -10;
+          if (f.x < -10) f.x = width + 10;
+
+          ctx.beginPath();
+          if (f.r > 2.6) {
+            const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.6);
+            grad.addColorStop(0, `rgba(255, 255, 255, ${f.alpha})`);
+            grad.addColorStop(1, "rgba(186, 230, 253, 0)");
+            ctx.fillStyle = grad;
+            ctx.arc(f.x, f.y, f.r * 1.6, 0, Math.PI * 2);
+          } else {
+            ctx.fillStyle = `rgba(240, 249, 255, ${f.alpha})`;
+            ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          }
+          ctx.fill();
+        }
+
+        rafId = requestAnimationFrame(tick);
+      };
+
+      window.addEventListener("resize", () => {
+        resize();
+        if (reducedMotion) drawStaticSnow();
+      });
+
+      window.addEventListener("pointermove", (e) => {
+        if (!width) return;
+        targetWind = ((e.clientX / width) - 0.5) * 1.1;
+      });
+
+      window.addEventListener("pointerleave", () => {
+        targetWind = 0;
+      });
+
+      document.addEventListener("visibilitychange", () => {
+        if (reducedMotion) return;
+        if (document.hidden && rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        } else if (!document.hidden && !rafId) {
+          rafId = requestAnimationFrame(tick);
+        }
+      });
+
+      resize();
+      if (reducedMotion) {
+        drawStaticSnow();
+      } else {
+        rafId = requestAnimationFrame(tick);
+      }
+    })();
+  </script>
 </body>
 </html>
