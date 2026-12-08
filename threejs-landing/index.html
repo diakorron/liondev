@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Three.js — 3D-графика для веба</title>
+  <meta name="description" content="Базовый одностраничный гид по библиотеке Three.js: архитектура сцены, экосистема, сценарии применения и ресурсы для старта.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <polygon points="9,1.5 16.5,15.5 1.5,15.5" stroke="currentColor" stroke-width="1.5"/>
+            <polygon points="9,6.5 12.8,13.5 5.2,13.5" stroke="currentColor" stroke-width="1.2"/>
+          </svg>
+        </span>
+        <span class="brand-name">THREE.JS</span>
+      </a>
+
+      <nav class="main-nav" aria-label="Основная навигация">
+        <a href="#about">О библиотеке</a>
+        <a href="#architecture">Архитектура</a>
+        <a href="#ecosystem">Экосистема</a>
+        <a href="#use-cases">Применение</a>
+        <a href="#resources">Ресурсы</a>
+      </nav>
+
+      <a class="btn btn-outline btn-sm" href="https://threejs.org/docs/" target="_blank" rel="noopener noreferrer">
+        Документация
+      </a>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <p class="eyebrow">WEBGL &amp; WEBGPU · БИБЛИОТЕКА ДЛЯ БРАУЗЕРА</p>
+        <h1 class="hero-title">
+          Стандарт 3D-графики<br>для современного веба
+        </h1>
+        <p class="hero-subtitle">
+          Three.js — открытая JavaScript-библиотека, которая превращает сложные
+          низкоуровневые API видеокарты в понятный набор инструментов для создания
+          интерактивных 3D-сцен, визуализаций и веб-приложений прямо в браузере.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#architecture">Как устроена сцена</a>
+          <a class="btn btn-outline" href="https://threejs.org/" target="_blank" rel="noopener noreferrer">
+            Официальный сайт
+          </a>
+        </div>
+
+        <dl class="metrics-grid" aria-label="Ключевые факты о Three.js">
+          <div class="metric-item">
+            <dt class="metric-label">Год создания</dt>
+            <dd class="metric-value">2010</dd>
+          </div>
+          <div class="metric-item">
+            <dt class="metric-label">Лицензия</dt>
+            <dd class="metric-value">MIT Open Source</dd>
+          </div>
+          <div class="metric-item">
+            <dt class="metric-label">Рендеринг</dt>
+            <dd class="metric-value">WebGL / WebGPU</dd>
+          </div>
+          <div class="metric-item">
+            <dt class="metric-label">Формат моделей</dt>
+            <dd class="metric-value">glTF / GLB</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="about" class="section">
+      <div class="container">
+        <div class="section-split">
+          <div class="section-head">
+            <p class="section-index">01 / О БИБЛИОТЕКЕ</p>
+            <h2 class="section-title">Зачем нужен Three.js</h2>
+            <p class="section-lead">
+              Работать с WebGL напрямую сложно: даже для вывода простого куба
+              требуются сотни строк математического кода и ручная настройка буферов.
+              Three.js берет эту рутину на себя.
+            </p>
+          </div>
+
+          <div class="points-list">
+            <article class="point-card">
+              <h3>Понятная абстракция</h3>
+              <p>
+                Вместо низкоуровневых матриц и буферов разработчик оперирует
+                привычными сущностями: сценой, камерой, источниками света,
+                материалами и мешами.
+              </p>
+            </article>
+
+            <article class="point-card">
+              <h3>Работает на любых устройствах</h3>
+              <p>
+                Сцены запускаются в обычной вкладке браузера на Windows, macOS,
+                Linux, iOS и Android без установки сторонних плагинов или приложений.
+              </p>
+            </article>
+
+            <article class="point-card">
+              <h3>Готов к WebGPU</h3>
+              <p>
+                Библиотека активно развивается, поддерживает современный
+                WebGPU-рендерер, физически корректные материалы (PBR) и сжатие
+                тяжелых сцен для быстрой загрузки.
+              </p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" class="section">
+      <div class="container">
+        <div class="section-header-row">
+          <div>
+            <p class="section-index">02 / АРХИТЕКТУРА</p>
+            <h2 class="section-title">Из чего состоит 3D-сцена</h2>
+          </div>
+          <p class="section-desc">
+            Шесть базовых компонентов, на которых строится любой проект на Three.js.
+          </p>
+        </div>
+
+        <div class="cards-grid cards-grid-3">
+          <article class="card">
+            <span class="card-num">01</span>
+            <h3 class="card-title">Сцена (Scene)</h3>
+            <p class="card-text">
+              Корневой контейнер и система координат, внутри которой размещаются
+              все 3D-объекты, группы, туман, фон и источники освещения.
+            </p>
+          </article>
+
+          <article class="card">
+            <span class="card-num">02</span>
+            <h3 class="card-title">Камера (Camera)</h3>
+            <p class="card-text">
+              Определяет точку зрения пользователя: перспективная камера имитирует
+              человеческий глаз, а ортографическая подходит для чертежей и изометрии.
+            </p>
+          </article>
+
+          <article class="card">
+            <span class="card-num">03</span>
+            <h3 class="card-title">Геометрия и материалы</h3>
+            <p class="card-text">
+              Геометрия задает форму из вершин и треугольников, а материал описывает
+              поверхность: шероховатость, металличность, прозрачность и текстуры.
+            </p>
+          </article>
+
+          <article class="card">
+            <span class="card-num">04</span>
+            <h3 class="card-title">Освещение (Lights)</h3>
+            <p class="card-text">
+              Рассеянный, направленный и точечный свет вместе с HDRI-картами
+              окружения формируют объем, реалистичные блики и мягкие тени.
+            </p>
+          </article>
+
+          <article class="card">
+            <span class="card-num">05</span>
+            <h3 class="card-title">Рендерер (Renderer)</h3>
+            <p class="card-text">
+              Объединяет сцену и камеру, отправляет геометрию на видеокарту через
+              WebGL или WebGPU и выводит итоговое изображение на страницу.
+            </p>
+          </article>
+
+          <article class="card">
+            <span class="card-num">06</span>
+            <h3 class="card-title">Шейдеры и постэффекты</h3>
+            <p class="card-text">
+              Программы для видеокарты, позволяющие создавать нестандартные
+              поверхности, свечение (Bloom), коррекцию цвета и процедурные узоры.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="ecosystem" class="section">
+      <div class="container">
+        <div class="section-header-row">
+          <div>
+            <p class="section-index">03 / ЭКОСИСТЕМА</p>
+            <h2 class="section-title">С чем используют Three.js</h2>
+          </div>
+          <p class="section-desc">
+            Инструменты, которые чаще всего работают в связке с библиотекой в реальных проектах.
+          </p>
+        </div>
+
+        <div class="spec-table" role="list">
+          <div class="spec-row spec-row-head" role="listitem">
+            <span>Инструмент</span>
+            <span>Назначение</span>
+            <span>Когда выбирать</span>
+          </div>
+
+          <div class="spec-row" role="listitem">
+            <span class="spec-name">Blender + glTF / Draco</span>
+            <span>Моделирование, текстуры и сжатие 3D-ассетов</span>
+            <span>Когда нужны сложные кастомные модели с минимальным весом файла</span>
+          </div>
+
+          <div class="spec-row" role="listitem">
+            <span class="spec-name">React Three Fiber</span>
+            <span>Декларативная обертка над Three.js для React</span>
+            <span>Когда 3D-сцена тесно связана с интерфейсом, формами и состоянием сайта</span>
+          </div>
+
+          <div class="spec-row" role="listitem">
+            <span class="spec-name">GSAP / Lenis</span>
+            <span>Синхронизация скролла и раскадровка сцен</span>
+            <span>Для презентационных лендингов с плавным переходом между экранами</span>
+          </div>
+
+          <div class="spec-row" role="listitem">
+            <span class="spec-name">Rapier / Cannon</span>
+            <span>Физические движки для браузера</span>
+            <span>Когда объектам нужны гравитация, столкновения, масса и упругость</span>
+          </div>
+
+          <div class="spec-row" role="listitem">
+            <span class="spec-name">Spline</span>
+            <span>Визуальный 3D-редактор для веба</span>
+            <span>Для быстрого прототипирования сцен без глубокого погружения в код</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="use-cases" class="section">
+      <div class="container">
+        <div class="section-header-row">
+          <div>
+            <p class="section-index">04 / ПРИМЕНЕНИЕ</p>
+            <h2 class="section-title">Где это работает лучше всего</h2>
+          </div>
+          <p class="section-desc">
+            Четыре практических направления, где 3D в браузере решает реальные задачи.
+          </p>
+        </div>
+
+        <div class="cards-grid cards-grid-2">
+          <article class="card card-lg">
+            <p class="card-tag">E-COMMERCE</p>
+            <h3 class="card-title">Конфигураторы товаров</h3>
+            <p class="card-text">
+              Осмотр автомобилей, мебели, техники или кроссовок на 360 градусов со
+              сменой цветов, материалов и комплектаций прямо на странице заказа.
+            </p>
+          </article>
+
+          <article class="card card-lg">
+            <p class="card-tag">BRANDING</p>
+            <h3 class="card-title">Продуктовые лендинги</h3>
+            <p class="card-text">
+              Наглядная демонстрация устройства продукта: взрыв-схемы, акценты на
+              деталях и визуальное сопровождение ключевых преимуществ.
+            </p>
+          </article>
+
+          <article class="card card-lg">
+            <p class="card-tag">DATA &amp; MAPS</p>
+            <h3 class="card-title">Визуализация данных и карт</h3>
+            <p class="card-text">
+              Интерактивные глобусы, сетевые графы, архитектурные планы зданий и
+              цифровые двойники производственных объектов.
+            </p>
+          </article>
+
+          <article class="card card-lg">
+            <p class="card-tag">EDUCATION</p>
+            <h3 class="card-title">Обучение и симуляции</h3>
+            <p class="card-text">
+              Наглядные модели физических явлений, молекул, механизмов и виртуальные
+              экскурсии, доступные по одной ссылке в браузере.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="resources" class="section section-last">
+      <div class="container">
+        <div class="cta-box">
+          <div class="cta-content">
+            <p class="section-index">05 / С ЧЕГО НАЧАТЬ</p>
+            <h2 class="section-title">Проверенные ресурсы для изучения</h2>
+            <p class="section-lead">
+              Официальные материалы и базовые инструменты, с которых удобно начать
+              знакомство с Three.js и 3D-графикой для веба.
+            </p>
+          </div>
+
+          <div class="resources-list">
+            <a class="resource-item" href="https://threejs.org/docs/" target="_blank" rel="noopener noreferrer">
+              <div>
+                <span class="resource-title">Документация Three.js</span>
+                <span class="resource-url">threejs.org/docs</span>
+              </div>
+              <span class="resource-arrow" aria-hidden="true">↗</span>
+            </a>
+
+            <a class="resource-item" href="https://threejs.org/examples/" target="_blank" rel="noopener noreferrer">
+              <div>
+                <span class="resource-title">Официальная галерея примеров</span>
+                <span class="resource-url">threejs.org/examples</span>
+              </div>
+              <span class="resource-arrow" aria-hidden="true">↗</span>
+            </a>
+
+            <a class="resource-item" href="https://threejs-journey.com/" target="_blank" rel="noopener noreferrer">
+              <div>
+                <span class="resource-title">Three.js Journey (курс Бруно Симона)</span>
+                <span class="resource-url">threejs-journey.com</span>
+              </div>
+              <span class="resource-arrow" aria-hidden="true">↗</span>
+            </a>
+
+            <a class="resource-item" href="https://www.blender.org/" target="_blank" rel="noopener noreferrer">
+              <div>
+                <span class="resource-title">Blender — бесплатный 3D-редактор</span>
+                <span class="resource-url">blender.org</span>
+              </div>
+              <span class="resource-arrow" aria-hidden="true">↗</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p class="footer-copy">THREE.JS // Базовый обзорный одностраничник</p>
+      <div class="footer-links">
+        <a href="#top">Наверх</a>
+        <a href="#architecture">Архитектура</a>
+        <a href="#ecosystem">Экосистема</a>
+        <a href="#resources">Ресурсы</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
