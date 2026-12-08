@@ -93,13 +93,13 @@ export function initSpotlightCards(reducedMotion) {
 }
 
 /**
- * Connects interactive cards, rows, and CTA buttons to the 3D scene modes + HUD badge.
- * Supports hover/focus on desktop and tap-to-toggle on touch devices.
+ * Connects interactive cards, side pills, and CTAs to 3D sphere modes + HUD badge.
  */
 export function initInteractiveModes(sceneController) {
   const hud = document.getElementById('scene-hud');
   const hudLabel = document.getElementById('scene-hud-label');
   const triggers = document.querySelectorAll('[data-scene-mode]');
+  const sidePills = document.querySelectorAll('.side-pill[data-scene-mode]');
   const isTouchLike = !window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
   let pinnedEl = null;
@@ -107,9 +107,18 @@ export function initInteractiveModes(sceneController) {
 
   const updateHud = (label, isActive) => {
     if (!hud || !hudLabel) return;
-    hudLabel.textContent = label || 'SPHERE // IDLE';
+    hudLabel.textContent = label || 'SPHERE // LIVE';
     hud.classList.add('is-visible');
     hud.classList.toggle('is-active', Boolean(isActive));
+  };
+
+  const syncSidePills = (mode) => {
+    if (!sidePills.length) return;
+    const isAboutMode = mode && mode.startsWith('about-');
+    if (!isAboutMode) return;
+    sidePills.forEach((pill) => {
+      pill.classList.toggle('is-active', pill.dataset.sceneMode === mode);
+    });
   };
 
   const applyMode = (el) => {
@@ -118,17 +127,17 @@ export function initInteractiveModes(sceneController) {
       el.classList.add('is-mode-active');
       const mode = el.dataset.sceneMode;
       const label = el.dataset.modeLabel || mode.toUpperCase();
+      syncSidePills(mode);
       sceneController?.setInteractiveMode(mode);
       updateHud(label, true);
     } else {
       sceneController?.setInteractiveMode(null);
-      updateHud('SPHERE // INTERACTIVE', false);
+      updateHud('SPHERE // LIVE', false);
     }
   };
 
-  // Reveal subtle HUD once WebGL is ready
   if (sceneController) {
-    setTimeout(() => updateHud('SPHERE // INTERACTIVE', false), 700);
+    setTimeout(() => updateHud('SPHERE // LIVE', false), 650);
   }
 
   triggers.forEach((el) => {
@@ -144,15 +153,11 @@ export function initInteractiveModes(sceneController) {
       });
     }
 
-    el.addEventListener('focus', () => {
-      applyMode(el);
-    });
-
+    el.addEventListener('focus', () => applyMode(el));
     el.addEventListener('blur', () => {
       if (pinnedEl !== el) applyMode(pinnedEl);
     });
 
-    // Tap / click toggle for cards and rows (don't intercept real <a> navigation)
     if (el.tagName !== 'A') {
       el.addEventListener('click', () => {
         if (pinnedEl === el) {
@@ -176,7 +181,6 @@ export function initInteractiveModes(sceneController) {
     }
   });
 
-  // Expose helper so section transitions can clear stale pinned modes
   return {
     clearPinnedIfOutside(sectionName) {
       if (!pinnedEl) return;
@@ -191,11 +195,21 @@ export function initInteractiveModes(sceneController) {
         updateHud(label, false);
       }
     },
+    setHiddenOnLight(isLight) {
+      if (hud) {
+        hud.classList.toggle('is-hidden-on-light', isLight);
+      }
+    },
+    syncSidePillByIndex(idx) {
+      sidePills.forEach((pill, i) => {
+        pill.classList.toggle('is-active', i === idx);
+      });
+    },
   };
 }
 
 /**
- * Updates scroll progress bar using compositor-only transform: scaleX.
+ * Updates top scroll progress bar using compositor-only transform: scaleX.
  */
 export function updateScrollProgress() {
   const bar = document.getElementById('scroll-progress-bar');

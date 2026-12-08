@@ -12,8 +12,7 @@ function detectQualityTier(reducedMotion) {
     return {
       tier: 'reduced',
       dpr: Math.min(window.devicePixelRatio || 1, 1.5),
-      particles: isMobile ? 450 : 900,
-      sphereDetail: 2,
+      particles: isMobile ? 1200 : 2400,
       useBloom: false,
       isMobile,
     };
@@ -22,9 +21,8 @@ function detectQualityTier(reducedMotion) {
   if (isMobile || cores <= 4 || mem <= 4) {
     return {
       tier: 'low',
-      dpr: Math.min(window.devicePixelRatio || 1, 1.15),
-      particles: isMobile ? 520 : 850,
-      sphereDetail: 2,
+      dpr: Math.min(window.devicePixelRatio || 1, 1.2),
+      particles: isMobile ? 1600 : 2200,
       useBloom: false,
       isMobile,
     };
@@ -33,9 +31,8 @@ function detectQualityTier(reducedMotion) {
   if (cores <= 6 || window.innerWidth < 1280) {
     return {
       tier: 'medium',
-      dpr: Math.min(window.devicePixelRatio || 1, 1.35),
-      particles: 1100,
-      sphereDetail: 3,
+      dpr: Math.min(window.devicePixelRatio || 1, 1.4),
+      particles: 3000,
       useBloom: true,
       isMobile: false,
     };
@@ -44,21 +41,98 @@ function detectQualityTier(reducedMotion) {
   return {
     tier: 'high',
     dpr: Math.min(window.devicePixelRatio || 1, 1.5),
-    particles: 1550,
-    sphereDetail: 3,
+    particles: 4000,
     useBloom: true,
     isMobile: false,
   };
 }
 
-// Shared GLSL simplex-style 3D trigonometric displacement (fast, zero texture lookups)
-const DISPLACE_GLSL = /* glsl */ `
-  vec3 computeDisplace(vec3 p, float t, float amp) {
-    if (amp <= 0.0001) return p;
-    float w1 = sin(p.x * 3.1 + t * 2.2) * cos(p.y * 3.1 - t * 1.7);
-    float w2 = sin(p.z * 3.7 + t * 1.9) * cos((p.x + p.y) * 2.4 - t * 1.3);
-    float disp = (w1 + w2) * 0.5 * amp;
-    return p + normalize(p) * disp;
+// Compact Ashima 3D Simplex Noise — fast pure-GPU organic flow (zero texture lookups)
+const SIMPLEX_3D_GLSL = /* glsl */ `
+  vec4 permute(vec4 x) { return mod(((x * 34.0) + 1.0) * x, 289.0); }
+  vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+  float snoise(vec3 v) {
+    const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+    const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+
+    vec3 i  = floor(v + dot(v, C.yyy));
+    vec3 x0 = v - i + dot(i, C.xxx);
+
+    vec3 g = step(x0.yzx, x0.xyz);
+    vec3 l = 1.0 - g;
+    vec3 i1 = min(g.xyz, l.zxy);
+    vec3 i2 = max(g.xyz, l.zxy);
+
+    vec3 x1 = x0 - i1 + C.xxx;
+    vec3 x2 = x0 - i2 + C.yyy;
+    vec3 x3 = x0 - D.yyy;
+
+    i = mod(i, 289.0);
+    vec4 p = permute(permute(permute(
+              i.z + vec4(0.0, i1.z, i2.z, 1.0))
+            + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+            + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+
+    float n_ = 1.0 / 7.0;
+    vec3 ns = n_ * D.wyz - D.xzx;
+
+    vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+
+    vec4 x_ = floor(j * ns.z);
+    vec4 y_ = floor(j - 7.0 * x_);
+
+    vec4 x = x_ * ns.x + ns.yyyy;
+    vec4 y = y_ * ns.x + ns.yyyy;
+    vec4 h = 1.0 - abs(x) - abs(y);
+
+    vec4 b0 = vec4(x.xy, y.xy);
+    vec4 b1 = vec4(x.zw, y.zw);
+
+    vec4 s0 = floor(b0) * 2.0 + 1.0;
+    vec4 s1 = floor(b1) * 2.0 + 1.0;
+    vec4 sh = -step(h, vec4(0.0));
+
+    vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+    vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+
+    vec3 p0 = vec3(a0.xy, h.x);
+    vec3 p1 = vec3(a0.zw, h.y);
+    vec3 p2 = vec3(a1.xy, h.z);
+    vec3 p3 = vec3(a1.zw, h.w);
+
+    vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+    p0 *= norm.x;
+    p1 *= norm.y;
+    p2 *= norm.z;
+    p3 *= norm.w;
+
+    vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+    m = m * m;
+    return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+  }
+
+  // Shared organic surface displacement used by particles, geodesic cage, and vertex star glints
+  float organicHeight(vec3 dir, float t) {
+    float n1 = snoise(dir * 1.48 + vec3(t * 0.22, -t * 0.16, t * 0.18));
+    float n2 = snoise(dir * 2.75 - vec3(t * 0.28, t * 0.21, -t * 0.17));
+    return n1 * 0.72 + n2 * 0.28;
+  }
+
+  // Traveling triangular energy surge field (sweeps organically across the sphere)
+  float energyWaveField(vec3 dir, float t, float surgeLevel) {
+    vec3 sweepAxis = normalize(vec3(
+      sin(t * 0.42),
+      cos(t * 0.31) * 0.85,
+      cos(t * 0.42)
+    ));
+    float band = dot(dir, sweepAxis);
+    float warp = snoise(dir * 2.1 + vec3(0.0, t * 0.35, -t * 0.25)) * 0.45;
+    float focus = smoothstep(0.18, 0.86, band + warp);
+    // Natural breathing cycle so triangulation periodically flares up then relaxes
+    float breathe = 0.5 + 0.5 * sin(t * 0.58 - 0.8);
+    float cycle = smoothstep(0.15, 0.92, breathe);
+    return focus * clamp(cycle * 0.95 + surgeLevel, 0.0, 1.35);
   }
 `;
 
@@ -69,87 +143,71 @@ export class SphereSceneController {
     this.quality = detectQualityTier(reducedMotion);
     this.isDisposed = false;
     this.isPaused = false;
+    this.isObscuredByLight = false;
     this.rafId = null;
 
-    // Performance guard state (auto-downgrades bloom if sustained FPS < 38)
+    // Auto FPS guard (gracefully disables Bloom if sustained FPS < 38)
     this.fpsAccum = 0;
     this.fpsFrames = 0;
     this.lowFpsStrikes = 0;
 
-    // Active section scroll target + interactive hover/tap mode override
     this.activeMode = null;
     this.modeTime = 0;
-    this.elapsed = 0;
+    this.elapsed = 1.8; // Start at an already expressive visual phase
     this.lastTime = 0;
-    this.gsapSpinBoost = 0;
-    this.rapierImpulse = 0;
 
-    // Input state (normalized -1..1)
+    // Input state
     this.mouseTarget = { x: 0, y: 0 };
     this.mouseCurrent = { x: 0, y: 0 };
     this.scrollVelocityTarget = 0;
     this.scrollVelocity = 0;
 
-    // Base scroll-driven choreography targets (set by scroll controller)
+    // Scroll choreography state (centered in Hero right behind the title!)
     this.scrollState = {
-      posX: this.quality.isMobile ? 0 : 1.75,
-      posY: this.quality.isMobile ? 0.35 : 0.05,
-      posZ: 0,
-      scale: this.quality.isMobile ? 0.78 : 1.04,
-      rotY: 0,
-      rotX: 0.12,
-      camZ: 5.4,
+      posX: 0.0,
+      posY: 0.02,
+      posZ: 0.0,
+      scale: this.quality.isMobile ? 0.74 : 1.0,
+      rotY: 0.0,
+      rotX: 0.08,
+      camZ: 5.2,
       camY: 0.0,
-      camFov: 44,
-      dimFactor: 1.0,
+      camFov: 42,
       globalOpacity: 1.0,
-      shellSpread: 1.0,
-      ringOpacity: 0.18,
+      dimFactor: 1.0,
+      wireSpread: 1.0,
+      surgeBase: 0.0,
+      horizonIntensity: 1.0,
     };
 
-    // Smoothed runtime state (zero allocations during RAF)
+    // Smoothed runtime state (zero per-frame GC)
     this.cur = {
-      posX: this.scrollState.posX,
-      posY: this.scrollState.posY,
-      posZ: 0,
+      posX: 0.0,
+      posY: 0.02,
+      posZ: 0.0,
       scale: this.scrollState.scale,
-      rotX: 0.12,
-      rotY: 0,
-      camZ: 5.4,
-      camY: 0,
-      camX: 0,
-      camFov: 44,
-      coreOpacity: 0.96,
-      coreMetalness: 0.78,
-      coreRoughness: 0.28,
-      fresnelIntensity: 0.95,
-      displace: 0.0,
-      wireOpacity: 0.34,
+      rotY: 0.0,
+      camX: 0.0,
+      camY: 0.0,
+      camZ: 5.2,
+      camFov: 42,
+      noiseAmp: 0.175,
+      wireOpacity: 0.14,
       wireScale: 1.0,
-      innerScale: 1.0,
-      innerOpacity: 0.14,
+      surgeLevel: 0.0,
+      pinkIntensity: 1.0,
+      scanActive: 0.0,
       explode: 0.0,
       globeMorph: 0.0,
-      scatter: 0.0,
-      scanActive: 0.0,
       gridOpacity: 0.0,
-      orbitalOpacity: 0.18,
-      r3fOpacity: 0.0,
+      orbitalOpacity: 0.0,
       arcsOpacity: 0.0,
-      orbitLightMode: 0.0,
-      ambientIntensity: 0.55,
-      bloomStrength: 0.42,
+      bloomStrength: 0.56,
       globalOpacity: 1.0,
-      spinSpeed: 0.14,
+      horizonIntensity: 1.0,
+      spinSpeed: 0.11,
+      pointScaleBoost: 1.0,
     };
-
-    // Pre-allocated color objects (avoid GC in render loop)
-    this.tmpCoreColor = new THREE.Color('#0c0f1a');
-    this.tmpTargetCoreColor = new THREE.Color('#0c0f1a');
-    this.tmpAccentColor = new THREE.Color('#3b5bfe');
-    this.tmpTargetAccentColor = new THREE.Color('#3b5bfe');
-    this.tmpRimColor = new THREE.Color('#6f8bff');
-    this.tmpTargetRimColor = new THREE.Color('#6f8bff');
 
     this.composer = null;
     this.bloomPass = null;
@@ -165,8 +223,8 @@ export class SphereSceneController {
     try {
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
-        antialias: !this.quality.useBloom, // MSAA when not using composer, lighter when bloom runs
-        alpha: true,
+        antialias: !this.quality.useBloom,
+        alpha: false,
         powerPreference: 'high-performance',
         stencil: false,
       });
@@ -176,24 +234,23 @@ export class SphereSceneController {
 
     this.renderer.setPixelRatio(this.quality.dpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
-    this.renderer.setClearColor('#070709', 1);
+    this.renderer.setClearColor('#06070b', 1);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2('#070709', 0.06);
     this.camera = new THREE.PerspectiveCamera(
-      44,
+      42,
       window.innerWidth / window.innerHeight,
       0.1,
       40
     );
-    this.camera.position.set(0, 0, 5.4);
+    this.camera.position.set(0, 0, 5.2);
 
-    this._buildLights();
-    this._buildSphereSculpture();
-    this._buildParticles();
-    this._buildGuides();
+    this._buildBackgroundBackdrop();
+    this._buildParticleSphere();
+    this._buildGeodesicCageAndFlares();
+    this._buildOnDemandGuides();
 
     if (this.quality.useBloom) {
       await this._initBloom();
@@ -205,7 +262,6 @@ export class SphereSceneController {
 
     document.documentElement.classList.add('webgl-ready');
 
-    // Render first frame immediately
     this.lastTime = performance.now();
     this._renderFrame(0.016);
 
@@ -231,14 +287,13 @@ export class SphereSceneController {
       this.composer.setPixelRatio(Math.min(this.quality.dpr, 1.25));
       this.composer.setSize(w, h);
 
-      const renderPass = new RenderPass(this.scene, this.camera);
-      this.composer.addPass(renderPass);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
 
-      // Half-resolution bloom cuts fill-rate cost by ~75% while keeping glow silky smooth
+      // Half-resolution bloom: ~75% lower fill-rate cost + velvety photographic glow
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5))),
-        0.42,
-        0.65,
+        0.56,
+        0.68,
         0.24
       );
       this.composer.addPass(this.bloomPass);
@@ -249,218 +304,116 @@ export class SphereSceneController {
     }
   }
 
-  _buildLights() {
-    this.ambientLight = new THREE.AmbientLight('#1f2848', 0.55);
-    this.scene.add(this.ambientLight);
+  // Fullscreen dark-space + bottom cobalt-indigo horizon glow rendered directly in WebGL
+  // so Bloom blends seamlessly with zero alpha artifacts
+  _buildBackgroundBackdrop() {
+    const bgGeo = new THREE.PlaneGeometry(2, 2);
+    this.bgMaterial = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        uHorizon: { value: 1.0 },
+        uMouse: { value: new THREE.Vector2(0, 0) },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.9999, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uHorizon;
+        uniform vec2 uMouse;
+        varying vec2 vUv;
 
-    this.keyLight = new THREE.DirectionalLight('#dce6ff', 1.35);
-    this.keyLight.position.set(3.5, 4.0, 4.5);
-    this.scene.add(this.keyLight);
+        void main() {
+          vec3 deepBlack = vec3(0.023, 0.025, 0.038);
+          vec3 cobaltGlow = vec3(0.115, 0.162, 0.44);
+          vec3 softIndigo = vec3(0.06, 0.082, 0.24);
 
-    this.accentLight = new THREE.PointLight('#3b5bfe', 4.2, 16, 1.5);
-    this.accentLight.position.set(-2.8, -1.6, 2.8);
-    this.scene.add(this.accentLight);
+          // Rich bottom horizon glow like bynar.io screenshots 2-5
+          float horizonY = smoothstep(0.56, 0.0, vUv.y);
+          float centerBias = 1.0 - abs(vUv.x - (0.5 + uMouse.x * 0.04)) * 0.55;
+          float glow = pow(horizonY, 1.65) * clamp(centerBias, 0.45, 1.0) * uHorizon;
 
-    this.rimLight = new THREE.PointLight('#7c4dff', 2.8, 16, 1.6);
-    this.rimLight.position.set(2.4, 2.6, -2.8);
-    this.scene.add(this.rimLight);
+          // Subtle ambient halo right behind sphere center
+          float haloDist = length((vUv - vec2(0.5, 0.5)) * vec2(1.4, 1.0));
+          float halo = smoothstep(0.62, 0.0, haloDist) * 0.14 * uHorizon;
 
-    // Dynamic pointer / orbit spotlight
-    this.pointerLight = new THREE.PointLight('#8aa4ff', 3.4, 14, 1.5);
-    this.pointerLight.position.set(1.5, 1.0, 3.4);
-    this.scene.add(this.pointerLight);
+          vec3 col = mix(deepBlack, softIndigo, glow * 0.85 + halo);
+          col = mix(col, cobaltGlow, pow(horizonY, 2.5) * uHorizon * 0.72);
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const bgMesh = new THREE.Mesh(bgGeo, this.bgMaterial);
+    bgMesh.frustumCulled = false;
+    bgMesh.renderOrder = -10;
+    this.scene.add(bgMesh);
   }
 
-  _buildSphereSculpture() {
+  _buildParticleSphere() {
     this.sphereRoot = new THREE.Group();
     this.scene.add(this.sphereRoot);
 
-    // 1. Core PBR sphere
-    const coreGeo = new THREE.IcosahedronGeometry(1.26, this.quality.sphereDetail);
-    this.coreMaterial = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#0c0f1a'),
-      emissive: new THREE.Color('#0a1230'),
-      emissiveIntensity: 0.45,
-      metalness: 0.78,
-      roughness: 0.28,
+    // Subtle dark occlusion core inside the dot shell so front-facing particles pop with 3D depth
+    const occGeo = new THREE.SphereGeometry(1.24, 28, 20);
+    this.occMaterial = new THREE.MeshBasicMaterial({
+      color: '#06070d',
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.78,
+      depthWrite: true,
     });
-    this.coreMesh = new THREE.Mesh(coreGeo, this.coreMaterial);
-    this.sphereRoot.add(this.coreMesh);
+    this.occCore = new THREE.Mesh(occGeo, this.occMaterial);
+    this.sphereRoot.add(this.occCore);
 
-    // 1b. GPU Fresnel Energy & Shader Displacement Shell (very close to core surface)
-    const energyGeo = new THREE.IcosahedronGeometry(1.29, this.quality.sphereDetail);
-    this.energyMaterial = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      uniforms: {
-        uTime: { value: 0 },
-        uDisplace: { value: 0 },
-        uColor: { value: new THREE.Color('#3b5bfe') },
-        uRimColor: { value: new THREE.Color('#809cff') },
-        uIntensity: { value: 0.95 },
-        uScanActive: { value: 0 },
-        uScanY: { value: 0 },
-        uGlobalOpacity: { value: 1 },
-      },
-      vertexShader: /* glsl */ `
-        uniform float uTime;
-        uniform float uDisplace;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        varying vec3 vLocalPos;
-        varying float vWave;
-        ${DISPLACE_GLSL}
-
-        void main() {
-          vec3 displaced = computeDisplace(position, uTime, uDisplace);
-          vWave = length(displaced) - length(position);
-          vLocalPos = displaced;
-          vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
-          vNormalView = normalize(normalMatrix * normalize(displaced));
-          vViewDir = normalize(-mvPos.xyz);
-          gl_Position = projectionMatrix * mvPos;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uColor;
-        uniform vec3 uRimColor;
-        uniform float uIntensity;
-        uniform float uScanActive;
-        uniform float uScanY;
-        uniform float uGlobalOpacity;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        varying vec3 vLocalPos;
-        varying float vWave;
-
-        void main() {
-          float ndotv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
-          float fresnel = pow(1.0 - ndotv, 2.75);
-          float crest = smoothstep(0.01, 0.14, abs(vWave)) * 0.75;
-
-          // Renderer scanline laser band
-          float scanDist = abs(vLocalPos.y - uScanY);
-          float scanBand = smoothstep(0.11, 0.0, scanDist) * uScanActive;
-
-          vec3 col = mix(uColor, uRimColor, fresnel + crest * 0.6);
-          col += vec3(0.45, 0.68, 1.0) * scanBand * 1.65;
-
-          float alpha = (fresnel * uIntensity + crest * 0.65 + scanBand * 0.95) * uGlobalOpacity;
-          gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
-        }
-      `,
-    });
-    this.energyShell = new THREE.Mesh(energyGeo, this.energyMaterial);
-    this.sphereRoot.add(this.energyShell);
-
-    // 2a. Inner structural lattice (revealed during Exploded View & Architecture)
-    const innerGeo = new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(1.05, 1));
-    this.innerMaterial = new THREE.LineBasicMaterial({
-      color: '#5c78ff',
-      transparent: true,
-      opacity: 0.14,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this.innerLattice = new THREE.LineSegments(innerGeo, this.innerMaterial);
-    this.sphereRoot.add(this.innerLattice);
-
-    // 2b. Outer geodesic wireframe shell (GPU shader supports scanline split & displacement)
-    const wireGeo = new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(1.44, 2));
-    this.wireMaterial = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      uniforms: {
-        uTime: { value: 0 },
-        uDisplace: { value: 0 },
-        uColor: { value: new THREE.Color('#5a77ff') },
-        uOpacity: { value: 0.34 },
-        uScanActive: { value: 0 },
-        uScanY: { value: 0 },
-        uGlobalOpacity: { value: 1 },
-      },
-      vertexShader: /* glsl */ `
-        uniform float uTime;
-        uniform float uDisplace;
-        varying vec3 vLocalPos;
-        ${DISPLACE_GLSL}
-
-        void main() {
-          vec3 p = computeDisplace(position, uTime, uDisplace * 0.85);
-          vLocalPos = p;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        uniform float uScanActive;
-        uniform float uScanY;
-        uniform float uGlobalOpacity;
-        varying vec3 vLocalPos;
-
-        void main() {
-          // When renderer scan is active, highlight wireframe strongly above scan line and dim below
-          float scanMask = 1.0;
-          if (uScanActive > 0.01) {
-            float above = smoothstep(uScanY - 0.08, uScanY + 0.08, vLocalPos.y);
-            float line = smoothstep(0.09, 0.0, abs(vLocalPos.y - uScanY));
-            scanMask = mix(1.0, 0.12 + above * 2.1 + line * 1.4, uScanActive);
-          }
-          float alpha = clamp(uOpacity * scanMask * uGlobalOpacity, 0.0, 0.95);
-          gl_FragColor = vec4(uColor, alpha);
-        }
-      `,
-    });
-    this.wireframeShell = new THREE.LineSegments(wireGeo, this.wireMaterial);
-    this.sphereRoot.add(this.wireframeShell);
-  }
-
-  _buildParticles() {
+    // Dense uniform Fibonacci sphere particle shell (exact bynar.io look!)
     const count = this.quality.particles;
-    const positions = new Float32Array(count * 3);
-    const globePositions = new Float32Array(count * 3);
-    const randoms = new Float32Array(count * 3);
-
+    const dirs = new Float32Array(count * 3);
+    const globeDirs = new Float32Array(count * 3);
+    const seeds = new Float32Array(count * 3);
     const goldenAngle = Math.PI * (3 - Math.sqrt(5));
 
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
-
-      // Cloud position (layered orbital shell around sphere)
-      const u = Math.random();
-      const v = Math.random();
-      const theta = u * Math.PI * 2;
-      const phi = Math.acos(2 * v - 1);
-      const radius = 1.62 + Math.pow(Math.random(), 1.35) * 1.25;
-
-      positions[i3] = radius * Math.sin(phi) * Math.cos(theta);
-      positions[i3 + 1] = radius * Math.cos(phi);
-      positions[i3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
-
-      // Fibonacci data-globe position (crisp structured sphere for Data & Maps)
       const y = 1 - (i / (count - 1)) * 2;
       const rSlice = Math.sqrt(Math.max(0, 1 - y * y));
-      const gTheta = goldenAngle * i;
-      const globeR = 1.66;
-      globePositions[i3] = Math.cos(gTheta) * rSlice * globeR;
-      globePositions[i3 + 1] = y * globeR;
-      globePositions[i3 + 2] = Math.sin(gTheta) * rSlice * globeR;
+      const theta = goldenAngle * i;
 
-      // Random seed: phase, size, color tint
-      randoms[i3] = Math.random() * Math.PI * 2;
-      randoms[i3 + 1] = 0.55 + Math.random() * 1.15;
-      randoms[i3 + 2] = Math.random();
+      // Tiny organic jitter so dots look natural rather than rigid machine spirals
+      const jx = (Math.random() - 0.5) * 0.032;
+      const jy = (Math.random() - 0.5) * 0.032;
+      const jz = (Math.random() - 0.5) * 0.032;
+
+      const ux = Math.cos(theta) * rSlice;
+      const uy = y;
+      const uz = Math.sin(theta) * rSlice;
+
+      const nx = ux + jx;
+      const ny = uy + jy;
+      const nz = uz + jz;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+
+      dirs[i3] = nx * invLen;
+      dirs[i3 + 1] = ny * invLen;
+      dirs[i3 + 2] = nz * invLen;
+
+      // Clean unjittered latitude/longitude globe target
+      globeDirs[i3] = ux;
+      globeDirs[i3 + 1] = uy;
+      globeDirs[i3 + 2] = uz;
+
+      seeds[i3] = Math.random(); // brightness/size jitter
+      seeds[i3 + 1] = Math.random() * Math.PI * 2; // twinkle phase
+      seeds[i3 + 2] = Math.random(); // radial thickness variance
     }
 
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('aGlobePos', new THREE.BufferAttribute(globePositions, 3));
-    geo.setAttribute('aRandom', new THREE.BufferAttribute(randoms, 3));
+    geo.setAttribute('position', new THREE.BufferAttribute(dirs, 3));
+    geo.setAttribute('aGlobeDir', new THREE.BufferAttribute(globeDirs, 3));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 3));
 
     this.particleMaterial = new THREE.ShaderMaterial({
       transparent: true,
@@ -469,73 +422,134 @@ export class SphereSceneController {
       uniforms: {
         uTime: { value: 0 },
         uPixelRatio: { value: this.quality.dpr },
+        uNoiseAmp: { value: 0.175 },
         uScrollVel: { value: 0 },
-        uGlobeMorph: { value: 0 },
-        uExplode: { value: 0 },
-        uScatter: { value: 0 },
-        uAccent: { value: new THREE.Color('#3b5bfe') },
-        uGlobalOpacity: { value: 1 },
+        uPinkIntensity: { value: 1.0 },
+        uSurgeLevel: { value: 0.0 },
+        uScanActive: { value: 0.0 },
+        uScanY: { value: 0.0 },
+        uExplode: { value: 0.0 },
+        uGlobeMorph: { value: 0.0 },
+        uPointBoost: { value: 1.0 },
+        uGlobalOpacity: { value: 1.0 },
       },
       vertexShader: /* glsl */ `
-        attribute vec3 aGlobePos;
-        attribute vec3 aRandom;
+        attribute vec3 aGlobeDir;
+        attribute vec3 aSeed;
 
         uniform float uTime;
         uniform float uPixelRatio;
+        uniform float uNoiseAmp;
         uniform float uScrollVel;
-        uniform float uGlobeMorph;
+        uniform float uPinkIntensity;
+        uniform float uSurgeLevel;
+        uniform float uScanActive;
+        uniform float uScanY;
         uniform float uExplode;
-        uniform float uScatter;
+        uniform float uGlobeMorph;
+        uniform float uPointBoost;
 
-        varying float vTint;
-        varying float vAlpha;
+        varying float vFacing;
+        varying float vRim;
+        varying float vPink;
+        varying float vCrest;
+        varying float vScanBand;
+        varying float vSeed;
+
+        ${SIMPLEX_3D_GLSL}
 
         void main() {
-          vec3 basePos = mix(position, aGlobePos, uGlobeMorph);
+          vec3 unitDir = normalize(mix(position, aGlobeDir, uGlobeMorph));
 
-          // Organic idle float (reduces cleanly when morphed into crisp data globe)
-          float floatAmp = mix(0.08, 0.015, uGlobeMorph);
-          float phase = aRandom.x + uTime * (0.45 + aRandom.y * 0.25);
-          basePos.x += sin(phase) * floatAmp;
-          basePos.y += cos(phase * 0.9) * floatAmp;
-          basePos.z += sin(phase * 0.7) * floatAmp;
+          // Continuous flowing simplex surface waves (reduces cleanly when morphed to globe)
+          float h = organicHeight(unitDir, uTime);
+          float amp = mix(uNoiseAmp, 0.025, uGlobeMorph);
+          float shellOffset = (aSeed.z - 0.5) * 0.055 * (1.0 - uGlobeMorph);
+          float radius = 1.44 + h * amp + shellOffset + uExplode * (0.28 + aSeed.z * 0.35);
 
-          // Exploded view & Rapier physics radial scatter
-          vec3 dir = normalize(basePos + vec3(0.0001));
-          basePos += dir * (uExplode * 0.42 + uScatter * (0.55 + aRandom.z * 0.65));
+          vec3 pos = unitDir * radius;
 
-          // Elastic swirl reaction to scroll velocity
-          float twist = clamp(uScrollVel, -1.6, 1.6) * 0.34 * length(basePos);
+          // Subtle elastic twist on fast scroll
+          float twist = clamp(uScrollVel, -1.5, 1.5) * 0.22 * (unitDir.y + 0.35);
           float cs = cos(twist);
           float sn = sin(twist);
-          basePos.xz = mat2(cs, -sn, sn, cs) * basePos.xz;
-          basePos.y -= clamp(uScrollVel, -1.6, 1.6) * 0.18 * aRandom.y;
+          pos.xz = mat2(cs, -sn, sn, cs) * pos.xz;
 
-          vec4 mvPosition = modelViewMatrix * vec4(basePos, 1.0);
-          gl_Position = projectionMatrix * mvPosition;
+          // Traveling dual rose-pink / magenta hotspots sweeping around opposite rims (screenshots 3, 4, 5)
+          vec3 pinkDirA = normalize(vec3(cos(uTime * 0.36), sin(uTime * 0.27) * 0.72, sin(uTime * 0.36)));
+          vec3 pinkDirB = normalize(vec3(-cos(uTime * 0.29 + 1.2), -sin(uTime * 0.34) * 0.65, sin(uTime * 0.29 + 1.2)));
+          float patchNoise = snoise(unitDir * 2.2 + vec3(uTime * 0.18, -uTime * 0.14, 0.0)) * 0.28;
+          float hotA = smoothstep(0.32, 0.92, dot(unitDir, pinkDirA) + patchNoise);
+          float hotB = smoothstep(0.38, 0.94, dot(unitDir, pinkDirB) - patchNoise * 0.8);
+          float pinkHeat = clamp((hotA + hotB * 0.85) * uPinkIntensity, 0.0, 1.0);
 
-          float size = (2.2 + aRandom.y * 2.1) * uPixelRatio;
-          gl_PointSize = clamp(size * (4.6 / max(1.0, -mvPosition.z)), 1.5, 11.0);
+          // View-space facing & Fresnel rim
+          vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+          vec3 viewNormal = normalize(normalMatrix * unitDir);
+          vec3 viewDir = normalize(-mvPos.xyz);
+          float facing = dot(viewNormal, viewDir);
+          float rim = pow(1.0 - clamp(abs(facing), 0.0, 1.0), 1.45);
 
-          vTint = aRandom.z;
-          vAlpha = mix(0.42, 0.88, aRandom.z);
+          // Energy wave & renderer scanline boost
+          float surge = energyWaveField(unitDir, uTime, uSurgeLevel);
+          float scanBand = smoothstep(0.16, 0.0, abs(pos.y - uScanY)) * uScanActive;
+
+          vFacing = facing;
+          vRim = rim;
+          vPink = pinkHeat;
+          vCrest = clamp(h * 0.5 + 0.5 + surge * 0.35, 0.0, 1.35);
+          vScanBand = scanBand;
+          vSeed = aSeed.x;
+
+          gl_Position = projectionMatrix * mvPos;
+
+          // Crisp pinpoint dots that brighten and grow slightly along ridges, rim, and pink heat patches
+          float twinkle = 0.88 + 0.12 * sin(uTime * 2.2 + aSeed.y);
+          float baseSize = (1.55 + aSeed.x * 1.35 + rim * 1.15 + pinkHeat * 0.85 + scanBand * 1.4) * twinkle * uPointBoost;
+          gl_PointSize = clamp(baseSize * uPixelRatio * (5.2 / max(1.0, -mvPos.z)), 1.3, 8.5);
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform vec3 uAccent;
         uniform float uGlobalOpacity;
-        varying float vTint;
-        varying float vAlpha;
+
+        varying float vFacing;
+        varying float vRim;
+        varying float vPink;
+        varying float vCrest;
+        varying float vScanBand;
+        varying float vSeed;
 
         void main() {
           vec2 c = gl_PointCoord - 0.5;
           float d = length(c);
           if (d > 0.5) discard;
-          float strength = smoothstep(0.5, 0.08, d);
-          vec3 whiteCol = vec3(0.86, 0.91, 1.0);
-          vec3 cyanCol = vec3(0.45, 0.72, 1.0);
-          vec3 col = mix(uAccent, mix(cyanCol, whiteCol, vTint), smoothstep(0.35, 0.9, vTint));
-          gl_FragColor = vec4(col, strength * vAlpha * uGlobalOpacity);
+
+          // Tight luminous pinpoint dot core with soft micro-halo
+          float dotCore = smoothstep(0.5, 0.08, d);
+          float hotCore = smoothstep(0.24, 0.0, d);
+
+          // Palette directly sampled from bynar.io screenshots:
+          // soft slate-blue interior -> bright ice periwinkle rim -> warm rose/coral pink energy waves
+          vec3 innerBlue = vec3(0.42, 0.52, 0.86);
+          vec3 rimIce    = vec3(0.84, 0.90, 1.00);
+          vec3 rosePink  = vec3(1.00, 0.34, 0.56);
+          vec3 warmCoral = vec3(1.00, 0.62, 0.78);
+
+          vec3 baseCol = mix(innerBlue, rimIce, clamp(vRim * 0.82 + vCrest * 0.28, 0.0, 1.0));
+          vec3 pinkCol = mix(rosePink, warmCoral, clamp(vRim * 0.6 + hotCore * 0.4, 0.0, 1.0));
+          vec3 col = mix(baseCol, pinkCol, smoothstep(0.12, 0.88, vPink));
+
+          // Bright white pinpoint spark on crests & scanline
+          col += vec3(0.28, 0.34, 0.45) * hotCore * (0.35 + vRim * 0.55);
+          col += vec3(0.45, 0.68, 1.0) * vScanBand * 0.95;
+
+          // Front hemisphere crisp, far hemisphere softly attenuated for genuine 3D spherical volume
+          float depthFade = mix(0.22, 1.0, smoothstep(-0.35, 0.42, vFacing));
+          // Slightly dimmer right in the center so hero typography stays razor-sharp
+          float centerReadability = mix(0.58, 1.0, clamp(vRim * 1.15 + vPink * 0.45 + vCrest * 0.2, 0.0, 1.0));
+
+          float alpha = dotCore * depthFade * centerReadability * (0.72 + vSeed * 0.28) * uGlobalOpacity;
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
         }
       `,
     });
@@ -544,13 +558,194 @@ export class SphereSceneController {
     this.sphereRoot.add(this.particlePoints);
   }
 
-  _buildGuides() {
+  // Outer geodesic wireframe cage + sweeping triangular energy surges + glowing vertex star glints
+  _buildGeodesicCageAndFlares() {
+    const baseIco = new THREE.IcosahedronGeometry(1.56, 2);
+
+    // 1. Geodesic Wireframe Lines
+    const wireGeo = new THREE.WireframeGeometry(baseIco);
+    this.wireMaterial = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uNoiseAmp: { value: 0.175 },
+        uBaseOpacity: { value: 0.14 },
+        uSurgeLevel: { value: 0.0 },
+        uPinkIntensity: { value: 1.0 },
+        uScanActive: { value: 0.0 },
+        uScanY: { value: 0.0 },
+        uGlobalOpacity: { value: 1.0 },
+      },
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uNoiseAmp;
+        uniform float uSurgeLevel;
+        uniform float uPinkIntensity;
+
+        varying float vWave;
+        varying float vPink;
+        varying float vFacing;
+        varying float vLocalY;
+
+        ${SIMPLEX_3D_GLSL}
+
+        void main() {
+          vec3 dir = normalize(position);
+          float h = organicHeight(dir, uTime);
+          vec3 pos = dir * (1.56 + h * uNoiseAmp * 0.58);
+          vLocalY = pos.y;
+
+          vWave = energyWaveField(dir, uTime, uSurgeLevel);
+
+          vec3 pinkDirA = normalize(vec3(cos(uTime * 0.36), sin(uTime * 0.27) * 0.72, sin(uTime * 0.36)));
+          vPink = smoothstep(0.32, 0.9, dot(dir, pinkDirA)) * uPinkIntensity;
+
+          vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+          vec3 viewNormal = normalize(normalMatrix * dir);
+          vFacing = dot(viewNormal, normalize(-mvPos.xyz));
+
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uBaseOpacity;
+        uniform float uScanActive;
+        uniform float uScanY;
+        uniform float uGlobalOpacity;
+
+        varying float vWave;
+        varying float vPink;
+        varying float vFacing;
+        varying float vLocalY;
+
+        void main() {
+          vec3 cageCol   = vec3(0.45, 0.56, 0.88);
+          vec3 surgeCol  = vec3(0.76, 0.88, 1.00);
+          vec3 pinkEdge  = vec3(1.00, 0.42, 0.66);
+
+          float frontMask = mix(0.28, 1.0, smoothstep(-0.3, 0.45, vFacing));
+          float scanHighlight = 0.0;
+          if (uScanActive > 0.01) {
+            float above = smoothstep(uScanY - 0.12, uScanY + 0.12, vLocalY);
+            float line = smoothstep(0.11, 0.0, abs(vLocalY - uScanY));
+            scanHighlight = (above * 0.65 + line * 0.9) * uScanActive;
+          }
+
+          float energy = clamp(vWave * 0.78 + scanHighlight, 0.0, 1.25);
+          vec3 col = mix(cageCol, surgeCol, clamp(energy, 0.0, 1.0));
+          col = mix(col, pinkEdge, vPink * 0.55);
+
+          float alpha = (uBaseOpacity + energy * 0.52) * frontMask * uGlobalOpacity;
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+        }
+      `,
+    });
+    this.wireframeCage = new THREE.LineSegments(wireGeo, this.wireMaterial);
+    this.sphereRoot.add(this.wireframeCage);
+
+    // 2. Deduplicated Geodesic Vertices (~162 points) -> 4-point Star Glints (exact match to Screenshots 3 & 4!)
+    const posAttr = baseIco.getAttribute('position');
+    const uniqueMap = new Map();
+    const uniqueVerts = [];
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const y = posAttr.getY(i);
+      const z = posAttr.getZ(i);
+      const key = `${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(z * 100)}`;
+      if (!uniqueMap.has(key)) {
+        uniqueMap.set(key, true);
+        uniqueVerts.push(x, y, z);
+      }
+    }
+    baseIco.dispose();
+
+    const flareGeo = new THREE.BufferGeometry();
+    flareGeo.setAttribute('position', new THREE.Float32BufferAttribute(uniqueVerts, 3));
+
+    this.flareMaterial = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uPixelRatio: { value: this.quality.dpr },
+        uNoiseAmp: { value: 0.175 },
+        uSurgeLevel: { value: 0.0 },
+        uPinkIntensity: { value: 1.0 },
+        uGlobalOpacity: { value: 1.0 },
+      },
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uPixelRatio;
+        uniform float uNoiseAmp;
+        uniform float uSurgeLevel;
+        uniform float uPinkIntensity;
+
+        varying float vFlare;
+        varying float vPink;
+
+        ${SIMPLEX_3D_GLSL}
+
+        void main() {
+          vec3 dir = normalize(position);
+          float h = organicHeight(dir, uTime);
+          vec3 pos = dir * (1.56 + h * uNoiseAmp * 0.58);
+
+          vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+          vec3 viewNormal = normalize(normalMatrix * dir);
+          float facing = dot(viewNormal, normalize(-mvPos.xyz));
+
+          float wave = energyWaveField(dir, uTime, uSurgeLevel);
+          // Only peak vertices on the front hemisphere flare into bright star-glints
+          float flare = smoothstep(0.46, 1.02, wave) * smoothstep(0.05, 0.55, facing);
+
+          vec3 pinkDirA = normalize(vec3(cos(uTime * 0.36), sin(uTime * 0.27) * 0.72, sin(uTime * 0.36)));
+          vPink = smoothstep(0.35, 0.9, dot(dir, pinkDirA)) * uPinkIntensity;
+          vFlare = flare;
+
+          gl_Position = projectionMatrix * mvPos;
+          gl_PointSize = clamp((flare * 26.0 + 0.01) * uPixelRatio * (5.0 / max(1.0, -mvPos.z)), 0.0, 44.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uGlobalOpacity;
+        varying float vFlare;
+        varying float vPink;
+
+        void main() {
+          if (vFlare < 0.02) discard;
+          vec2 p = (gl_PointCoord - 0.5) * 2.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+
+          // Crisp 4-point star glint + bright luminous nucleus (matches intersections in screenshots 3 & 4)
+          float core = exp(-r * r * 14.0);
+          float crossH = exp(-abs(p.y) * 14.0) * exp(-abs(p.x) * 3.0);
+          float crossV = exp(-abs(p.x) * 14.0) * exp(-abs(p.y) * 3.0);
+          float halo = exp(-r * r * 3.2) * 0.38;
+
+          float intensity = (core + (crossH + crossV) * 0.65 + halo) * vFlare;
+          vec3 starCol = mix(vec3(0.84, 0.92, 1.0), vec3(1.0, 0.72, 0.86), vPink * 0.45);
+
+          gl_FragColor = vec4(starCol, clamp(intensity * uGlobalOpacity, 0.0, 1.0));
+        }
+      `,
+    });
+
+    this.vertexFlares = new THREE.Points(flareGeo, this.flareMaterial);
+    this.sphereRoot.add(this.vertexFlares);
+  }
+
+  // On-demand guides (0 draw calls when invisible)
+  _buildOnDemandGuides() {
     // A. Scene coordinate grid & XYZ axes (01 / Scene)
     this.sceneGuides = new THREE.Group();
     this.sceneGuides.visible = false;
 
-    const gridHelper = new THREE.GridHelper(4.8, 12, '#3b5bfe', '#222844');
-    gridHelper.position.y = -1.75;
+    const gridHelper = new THREE.GridHelper(5.2, 14, '#3b5bfe', '#1c2345');
+    gridHelper.position.y = -1.85;
     const gridMats = Array.isArray(gridHelper.material)
       ? gridHelper.material
       : [gridHelper.material];
@@ -562,13 +757,13 @@ export class SphereSceneController {
     this.gridMaterials = gridMats;
     this.sceneGuides.add(gridHelper);
 
-    const axisData = [
-      { pts: [new THREE.Vector3(-2.3, 0, 0), new THREE.Vector3(2.3, 0, 0)], color: '#ff5c7a' },
-      { pts: [new THREE.Vector3(0, -2.1, 0), new THREE.Vector3(0, 2.1, 0)], color: '#43e59e' },
-      { pts: [new THREE.Vector3(0, 0, -2.3), new THREE.Vector3(0, 0, 2.3)], color: '#4c72ff' },
+    const axisDefs = [
+      { pts: [new THREE.Vector3(-2.5, 0, 0), new THREE.Vector3(2.5, 0, 0)], color: '#ff5a82' },
+      { pts: [new THREE.Vector3(0, -2.2, 0), new THREE.Vector3(0, 2.2, 0)], color: '#45e5a0' },
+      { pts: [new THREE.Vector3(0, 0, -2.5), new THREE.Vector3(0, 0, 2.5)], color: '#5377ff' },
     ];
     this.axisMaterials = [];
-    axisData.forEach(({ pts, color }) => {
+    axisDefs.forEach(({ pts, color }) => {
       const mat = new THREE.LineBasicMaterial({
         color,
         transparent: true,
@@ -580,125 +775,77 @@ export class SphereSceneController {
     });
     this.sphereRoot.add(this.sceneGuides);
 
-    // B. Orbital rings & satellites (Hero subtle accent + Education / Simulations)
+    // B. Orbital trajectories (Education / Simulations)
     this.orbitalGuides = new THREE.Group();
+    this.orbitalGuides.visible = false;
     this.orbitalMaterials = [];
     this.orbitSatellites = [];
 
-    const ringConfigs = [
-      { r: 1.92, rx: Math.PI * 0.38, rz: 0.28, speed: 0.9, phase: 0 },
-      { r: 2.18, rx: -Math.PI * 0.28, rz: -0.62, speed: -0.7, phase: 2.1 },
-      { r: 2.42, rx: Math.PI * 0.52, rz: 0.95, speed: 0.55, phase: 4.2 },
+    const ringCfgs = [
+      { r: 1.98, rx: Math.PI * 0.36, rz: 0.25, speed: 0.85, phase: 0 },
+      { r: 2.24, rx: -Math.PI * 0.28, rz: -0.62, speed: -0.65, phase: 2.0 },
+      { r: 2.48, rx: Math.PI * 0.54, rz: 0.92, speed: 0.5, phase: 4.1 },
     ];
-
-    const satGeo = new THREE.SphereGeometry(0.055, 10, 10);
-    ringConfigs.forEach((cfg) => {
-      const ringGroup = new THREE.Group();
-      ringGroup.rotation.set(cfg.rx, 0, cfg.rz);
-
-      const ringGeo = new THREE.TorusGeometry(cfg.r, 0.0045, 6, 72);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: '#5a78ff',
+    const satGeo = new THREE.SphereGeometry(0.05, 10, 10);
+    ringCfgs.forEach((cfg) => {
+      const grp = new THREE.Group();
+      grp.rotation.set(cfg.rx, 0, cfg.rz);
+      const rMat = new THREE.MeshBasicMaterial({
+        color: '#6b88ff',
         transparent: true,
-        opacity: 0.18,
+        opacity: 0,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
-      this.orbitalMaterials.push(ringMat);
-      ringGroup.add(new THREE.Mesh(ringGeo, ringMat));
+      this.orbitalMaterials.push(rMat);
+      grp.add(new THREE.Mesh(new THREE.TorusGeometry(cfg.r, 0.0045, 6, 72), rMat));
 
-      const satMat = new THREE.MeshBasicMaterial({
-        color: '#a8beff',
+      const sMat = new THREE.MeshBasicMaterial({
+        color: '#dce6ff',
         transparent: true,
-        opacity: 0.18,
+        opacity: 0,
         depthWrite: false,
       });
-      this.orbitalMaterials.push(satMat);
-      const sat = new THREE.Mesh(satGeo, satMat);
-      ringGroup.add(sat);
-
+      this.orbitalMaterials.push(sMat);
+      const sat = new THREE.Mesh(satGeo, sMat);
+      grp.add(sat);
       this.orbitSatellites.push({ sat, r: cfg.r, speed: cfg.speed, phase: cfg.phase });
-      this.orbitalGuides.add(ringGroup);
+      this.orbitalGuides.add(grp);
     });
     this.sphereRoot.add(this.orbitalGuides);
 
-    // C. React Three Fiber modular component nodes
-    this.r3fGuides = new THREE.Group();
-    this.r3fGuides.visible = false;
-    this.r3fMaterials = [];
-    this.r3fNodeMeshes = [];
-
-    const nodeGeo = new THREE.WireframeGeometry(new THREE.OctahedronGeometry(0.24, 0));
-    const nodeAngles = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
-    nodeAngles.forEach((ang, idx) => {
-      const mat = new THREE.LineBasicMaterial({
-        color: idx % 2 === 0 ? '#6684ff' : '#96b0ff',
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-      this.r3fMaterials.push(mat);
-      const mesh = new THREE.LineSegments(nodeGeo, mat);
-      const y = (idx % 2 === 0 ? 1 : -1) * 0.48;
-      mesh.position.set(Math.cos(ang) * 2.15, y, Math.sin(ang) * 2.15);
-      this.r3fNodeMeshes.push({ mesh, ang, y });
-      this.r3fGuides.add(mesh);
-
-      // Tether line to core
-      const tetherGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, 0, 0),
-        mesh.position.clone(),
-      ]);
-      const tetherMat = new THREE.LineBasicMaterial({
-        color: '#3b5bfe',
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      });
-      this.r3fMaterials.push(tetherMat);
-      this.r3fGuides.add(new THREE.Line(tetherGeo, tetherMat));
-    });
-    this.sphereRoot.add(this.r3fGuides);
-
-    // D. Data globe network arcs (Data & Maps)
+    // C. Data globe arcs (Data & Maps)
     this.globeGuides = new THREE.Group();
     this.globeGuides.visible = false;
     this.arcMaterials = [];
-
     const arcPairs = [
       [new THREE.Vector3(1.5, 0.65, 0.35), new THREE.Vector3(-0.9, 1.1, 0.85)],
       [new THREE.Vector3(-1.3, 0.4, -0.9), new THREE.Vector3(0.8, -0.9, 1.15)],
       [new THREE.Vector3(0.2, 1.55, -0.5), new THREE.Vector3(1.1, -0.8, -0.95)],
       [new THREE.Vector3(-1.1, -0.9, 0.85), new THREE.Vector3(1.3, 0.8, -0.6)],
-      [new THREE.Vector3(-0.3, -1.5, -0.6), new THREE.Vector3(0.5, 1.2, 1.05)],
     ];
-
     arcPairs.forEach(([a, b]) => {
-      const start = a.clone().normalize().multiplyScalar(1.68);
-      const end = b.clone().normalize().multiplyScalar(1.68);
-      const mid = start.clone().add(end).multiplyScalar(0.5).normalize().multiplyScalar(2.24);
+      const start = a.clone().normalize().multiplyScalar(1.48);
+      const end = b.clone().normalize().multiplyScalar(1.48);
+      const mid = start.clone().add(end).multiplyScalar(0.5).normalize().multiplyScalar(2.15);
       const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
-      const pts = curve.getPoints(28);
       const mat = new THREE.LineBasicMaterial({
-        color: '#6b8dff',
+        color: '#7da2ff',
         transparent: true,
         opacity: 0,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
       this.arcMaterials.push(mat);
-      this.globeGuides.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
+      this.globeGuides.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(28)), mat));
     });
     this.sphereRoot.add(this.globeGuides);
   }
 
-  // Public API called by scroll choreography and UI effects
+  // Public API
   setScrollTarget(partial) {
     Object.assign(this.scrollState, partial);
-    if (this.reducedMotion) {
-      this._renderFrame(0.016);
-    }
+    if (this.reducedMotion) this._renderFrame(0.016);
   }
 
   setPointer(nx, ny) {
@@ -707,31 +854,30 @@ export class SphereSceneController {
   }
 
   setScrollVelocity(vel) {
-    this.scrollVelocityTarget = clamp(vel, -1.8, 1.8);
+    this.scrollVelocityTarget = clamp(vel, -1.6, 1.6);
   }
 
   setInteractiveMode(mode) {
     if (this.activeMode === mode) return;
     this.activeMode = mode || null;
     this.modeTime = 0;
+    if (this.reducedMotion) this._renderFrame(0.016);
+  }
 
-    if (mode === 'eco-gsap') {
-      this.gsapSpinBoost = Math.PI * 1.15;
-    }
-    if (mode === 'eco-rapier') {
-      this.rapierImpulse = 1.0;
-    }
-
-    if (this.reducedMotion) {
-      this._renderFrame(0.016);
+  // Smart GPU optimization: skip rendering WebGL completely while fully hidden under light #eceefa band
+  setObscuredByLight(obscured) {
+    if (this.isObscuredByLight === obscured) return;
+    this.isObscuredByLight = obscured;
+    if (!obscured && !this.isPaused && !this.reducedMotion && !this.rafId && !this.isDisposed) {
+      this.lastTime = performance.now();
+      this.rafId = requestAnimationFrame(this._tick);
     }
   }
 
-  _computeModeTargets() {
+  _computeTargets() {
     const s = this.scrollState;
     const m = this.activeMode;
 
-    // Defaults derived from current scroll section
     const t = {
       posX: s.posX,
       posY: s.posY,
@@ -741,206 +887,111 @@ export class SphereSceneController {
       camY: s.camY,
       camZ: s.camZ,
       camFov: s.camFov,
-      coreOpacity: 0.96,
-      coreMetalness: 0.78,
-      coreRoughness: 0.28,
-      fresnelIntensity: 0.95 * s.dimFactor,
-      displace: 0.0,
-      wireOpacity: 0.34 * s.dimFactor,
-      wireScale: s.shellSpread,
-      innerScale: 1.0,
-      innerOpacity: 0.14 * s.dimFactor,
+      noiseAmp: 0.175,
+      wireOpacity: 0.14 * s.dimFactor,
+      wireScale: s.wireSpread,
+      surgeLevel: s.surgeBase,
+      pinkIntensity: 1.0,
+      scanActive: 0.0,
       explode: 0.0,
       globeMorph: 0.0,
-      scatter: 0.0,
-      scanActive: 0.0,
       gridOpacity: 0.0,
-      orbitalOpacity: s.ringOpacity,
-      r3fOpacity: 0.0,
+      orbitalOpacity: 0.0,
       arcsOpacity: 0.0,
-      orbitLightMode: 0.0,
-      ambientIntensity: 0.55,
-      bloomStrength: 0.42 * s.dimFactor,
+      bloomStrength: 0.56 * s.dimFactor,
       globalOpacity: s.globalOpacity,
-      spinSpeed: 0.14,
+      horizonIntensity: s.horizonIntensity,
+      spinSpeed: 0.11,
+      pointScaleBoost: 1.0,
     };
-
-    this.tmpTargetCoreColor.set('#0c0f1a');
-    this.tmpTargetAccentColor.set('#3b5bfe');
-    this.tmpTargetRimColor.set('#6f8bff');
 
     if (!m) return t;
 
     switch (m) {
       case 'hero-cta':
-        t.wireOpacity = 0.72;
-        t.fresnelIntensity = 1.4;
-        t.spinSpeed = 0.45;
-        t.bloomStrength = 0.62;
+        t.surgeLevel = 0.72;
+        t.wireOpacity = 0.34;
+        t.bloomStrength = 0.72;
+        t.spinSpeed = 0.24;
         break;
-
-      // Section 01: About
       case 'about-abstraction':
-        t.wireOpacity = 0.75;
-        t.wireScale = 1.12;
-        t.innerOpacity = 0.45;
+        t.wireOpacity = 0.36;
+        t.wireScale = 1.08;
+        t.surgeLevel = 0.55;
         break;
       case 'about-devices':
         t.orbitalOpacity = 0.45;
-        t.fresnelIntensity = 1.15;
-        t.spinSpeed = 0.08;
+        t.noiseAmp = 0.11;
+        t.pinkIntensity = 0.75;
         break;
       case 'about-webgpu':
-        t.displace = 0.11;
-        t.fresnelIntensity = 1.5;
-        t.bloomStrength = 0.68;
-        this.tmpTargetAccentColor.set('#5a7aff');
+        t.noiseAmp = 0.28;
+        t.surgeLevel = 0.85;
+        t.pinkIntensity = 1.4;
+        t.bloomStrength = 0.78;
         break;
 
-      // Section 02: Architecture (6 live demos)
+      // Architecture 6 live demos (all preserving the exact particle-sphere DNA)
       case 'arch-scene':
-        t.gridOpacity = 0.68;
-        t.camY = 0.65;
-        t.camZ = 6.1;
-        t.wireOpacity = 0.42;
-        t.fresnelIntensity = 1.0;
+        t.gridOpacity = 0.75;
+        t.camY = 0.62;
+        t.camZ = 5.95;
+        t.wireOpacity = 0.2;
         break;
       case 'arch-camera':
-        t.camX = 1.35;
-        t.camY = 1.35;
-        t.camZ = 6.35;
-        t.camFov = 32; // Isometric-like telephoto shift
-        t.orbitalOpacity = 0.36;
-        t.fresnelIntensity = 1.15;
+        t.camX = 1.4;
+        t.camY = 1.3;
+        t.camZ = 6.2;
+        t.camFov = 31;
+        t.orbitalOpacity = 0.35;
         break;
-      case 'arch-geometry': {
-        // Cycles gently between wireframe reveal & metallic chrome sheen
-        const cycle = (Math.sin(this.modeTime * 1.9) + 1) * 0.5;
-        t.coreMetalness = lerp(0.95, 0.25, cycle);
-        t.coreRoughness = lerp(0.08, 0.62, cycle);
-        t.wireOpacity = lerp(0.22, 0.92, cycle);
-        t.coreOpacity = lerp(0.98, 0.36, cycle);
-        this.tmpTargetCoreColor.set(cycle > 0.5 ? '#12182b' : '#263052');
-        t.fresnelIntensity = 1.25;
+      case 'arch-geometry':
+        t.wireOpacity = 0.46;
+        t.surgeLevel = 0.92;
+        t.wireScale = 1.05;
+        t.noiseAmp = 0.12;
         break;
-      }
       case 'arch-lights':
-        t.orbitLightMode = 1.0;
-        t.ambientIntensity = 0.12;
-        t.coreMetalness = 0.92;
-        t.coreRoughness = 0.16;
-        t.fresnelIntensity = 0.65;
-        t.wireOpacity = 0.16;
+        t.pinkIntensity = 1.65;
+        t.pointScaleBoost = 1.18;
+        t.bloomStrength = 0.8;
+        t.spinSpeed = 0.26;
         break;
       case 'arch-renderer':
         t.scanActive = 1.0;
-        t.wireOpacity = 0.68;
-        t.fresnelIntensity = 1.1;
-        t.bloomStrength = 0.58;
+        t.wireOpacity = 0.28;
+        t.surgeLevel = 0.35;
+        t.bloomStrength = 0.68;
         break;
       case 'arch-shaders':
-        t.displace = 0.24;
-        t.fresnelIntensity = 1.75;
-        t.bloomStrength = 0.78;
-        t.coreOpacity = 0.42;
-        t.wireOpacity = 0.52;
-        this.tmpTargetAccentColor.set('#4f6dff');
-        this.tmpTargetRimColor.set('#a875ff');
+        t.noiseAmp = 0.34;
+        t.surgeLevel = 0.82;
+        t.pinkIntensity = 1.35;
+        t.bloomStrength = 0.82;
         break;
 
-      // Section 03: Ecosystem (5 row reactions)
-      case 'eco-blender':
-        t.wireOpacity = 0.85;
-        t.innerOpacity = 0.48;
-        t.coreOpacity = 0.45;
-        this.tmpTargetAccentColor.set('#ff8f4c');
-        this.tmpTargetRimColor.set('#ffb480');
+      // Finale resources subtle interactive accents
+      case 'case-configurator':
+        t.pinkIntensity = 1.45;
+        t.surgeLevel = 0.65;
+        t.spinSpeed = 0.22;
         break;
-      case 'eco-r3f':
-        t.r3fOpacity = 0.82;
-        t.wireOpacity = 0.45;
-        this.tmpTargetAccentColor.set('#48b9ff');
-        this.tmpTargetRimColor.set('#8cd7ff');
-        break;
-      case 'eco-gsap':
-        t.orbitalOpacity = 0.5;
-        t.fresnelIntensity = 1.3;
-        t.spinSpeed = 0.35;
-        this.tmpTargetAccentColor.set('#46e38f');
-        this.tmpTargetRimColor.set('#8af5bb');
-        break;
-      case 'eco-rapier':
-        t.scatter = 0.55;
-        t.wireScale = 1.12;
-        t.spinSpeed = 0.28;
-        break;
-      case 'eco-spline':
-        t.coreMetalness = 0.32;
-        t.coreRoughness = 0.14;
-        t.fresnelIntensity = 1.35;
-        t.wireOpacity = 0.12;
-        this.tmpTargetCoreColor.set('#1c1738');
-        this.tmpTargetAccentColor.set('#8b5cf6');
-        this.tmpTargetRimColor.set('#f472b6');
-        break;
-
-      // Section 04: Use cases (4 transformations)
-      case 'case-configurator': {
-        const idx = Math.floor(this.modeTime * 0.75) % 3;
-        if (idx === 0) {
-          this.tmpTargetCoreColor.set('#141724');
-          this.tmpTargetAccentColor.set('#3b5bfe');
-          t.coreMetalness = 0.88;
-          t.coreRoughness = 0.18;
-        } else if (idx === 1) {
-          this.tmpTargetCoreColor.set('#2b3348');
-          this.tmpTargetAccentColor.set('#9ab4ff');
-          t.coreMetalness = 0.98;
-          t.coreRoughness = 0.08;
-        } else {
-          this.tmpTargetCoreColor.set('#0e2144');
-          this.tmpTargetAccentColor.set('#38bdf8');
-          t.coreMetalness = 0.72;
-          t.coreRoughness = 0.22;
-        }
-        t.fresnelIntensity = 1.3;
-        t.wireOpacity = 0.22;
-        t.spinSpeed = 0.34;
-        break;
-      }
       case 'case-exploded':
-        t.explode = 1.0;
-        t.wireScale = 1.34;
-        t.innerScale = 0.74;
-        t.innerOpacity = 0.78;
-        t.wireOpacity = 0.78;
-        t.coreOpacity = 0.58;
-        t.orbitalOpacity = 0.55;
-        t.fresnelIntensity = 1.25;
+        t.explode = 0.85;
+        t.wireScale = 1.24;
+        t.wireOpacity = 0.32;
+        t.surgeLevel = 0.55;
         break;
       case 'case-globe':
         t.globeMorph = 1.0;
         t.arcsOpacity = 0.82;
-        t.coreOpacity = 0.34;
-        t.wireOpacity = 0.12;
-        t.fresnelIntensity = 0.65;
-        t.spinSpeed = 0.22;
-        this.tmpTargetAccentColor.set('#38bdf8');
-        this.tmpTargetRimColor.set('#60a5fa');
+        t.pinkIntensity = 0.35;
+        t.wireOpacity = 0.08;
         break;
       case 'case-orbits':
-        t.orbitalOpacity = 0.92;
-        t.coreOpacity = 0.72;
-        t.wireOpacity = 0.25;
-        t.fresnelIntensity = 1.15;
-        t.spinSpeed = 0.24;
-        break;
-
-      // Section 05: Resources hover
-      case 'resource-focus':
-        t.fresnelIntensity = 1.25;
-        t.wireOpacity = 0.45;
-        t.spinSpeed = 0.24;
+        t.orbitalOpacity = 0.85;
+        t.noiseAmp = 0.12;
+        t.spinSpeed = 0.2;
         break;
     }
 
@@ -950,25 +1001,18 @@ export class SphereSceneController {
   _renderFrame(dt) {
     const safeDt = Math.min(dt, 0.05);
     this.elapsed += safeDt;
-    if (this.activeMode) {
-      this.modeTime += safeDt;
-    }
+    if (this.activeMode) this.modeTime += safeDt;
 
-    // Damping coefficient independent of framerate
-    const damp = this.reducedMotion ? 1 : 1 - Math.exp(-5.2 * safeDt);
-    const fastDamp = this.reducedMotion ? 1 : 1 - Math.exp(-8.5 * safeDt);
+    // Silky framerate-independent exponential damping
+    const damp = this.reducedMotion ? 1 : 1 - Math.exp(-4.2 * safeDt);
+    const fastDamp = this.reducedMotion ? 1 : 1 - Math.exp(-7.0 * safeDt);
 
-    // Smooth input signals
     this.mouseCurrent.x = lerp(this.mouseCurrent.x, this.mouseTarget.x, fastDamp);
     this.mouseCurrent.y = lerp(this.mouseCurrent.y, this.mouseTarget.y, fastDamp);
     this.scrollVelocity = lerp(this.scrollVelocity, this.scrollVelocityTarget, fastDamp);
-    this.scrollVelocityTarget = lerp(this.scrollVelocityTarget, 0, fastDamp * 0.6);
+    this.scrollVelocityTarget = lerp(this.scrollVelocityTarget, 0, fastDamp * 0.55);
 
-    // Impulse decay for GSAP & Rapier
-    this.gsapSpinBoost = lerp(this.gsapSpinBoost, 0, damp * 0.85);
-    this.rapierImpulse = lerp(this.rapierImpulse, 0, damp * 0.65);
-
-    const tgt = this._computeModeTargets();
+    const tgt = this._computeTargets();
     const c = this.cur;
 
     c.posX = lerp(c.posX, tgt.posX, damp);
@@ -980,34 +1024,28 @@ export class SphereSceneController {
     c.camZ = lerp(c.camZ, tgt.camZ, damp);
     c.camFov = lerp(c.camFov, tgt.camFov, damp);
 
-    c.coreOpacity = lerp(c.coreOpacity, tgt.coreOpacity, damp);
-    c.coreMetalness = lerp(c.coreMetalness, tgt.coreMetalness, damp);
-    c.coreRoughness = lerp(c.coreRoughness, tgt.coreRoughness, damp);
-    c.fresnelIntensity = lerp(c.fresnelIntensity, tgt.fresnelIntensity, damp);
-    c.displace = lerp(c.displace, tgt.displace, damp);
+    c.noiseAmp = lerp(c.noiseAmp, tgt.noiseAmp, damp);
     c.wireOpacity = lerp(c.wireOpacity, tgt.wireOpacity, damp);
     c.wireScale = lerp(c.wireScale, tgt.wireScale, damp);
-    c.innerScale = lerp(c.innerScale, tgt.innerScale, damp);
-    c.innerOpacity = lerp(c.innerOpacity, tgt.innerOpacity, damp);
+    c.surgeLevel = lerp(c.surgeLevel, tgt.surgeLevel, damp);
+    c.pinkIntensity = lerp(c.pinkIntensity, tgt.pinkIntensity, damp);
+    c.scanActive = lerp(c.scanActive, tgt.scanActive, damp);
     c.explode = lerp(c.explode, tgt.explode, damp);
     c.globeMorph = lerp(c.globeMorph, tgt.globeMorph, damp);
-    c.scatter = lerp(c.scatter, tgt.scatter + this.rapierImpulse * 0.85, fastDamp);
-    c.scanActive = lerp(c.scanActive, tgt.scanActive, damp);
     c.gridOpacity = lerp(c.gridOpacity, tgt.gridOpacity, damp);
     c.orbitalOpacity = lerp(c.orbitalOpacity, tgt.orbitalOpacity, damp);
-    c.r3fOpacity = lerp(c.r3fOpacity, tgt.r3fOpacity, damp);
     c.arcsOpacity = lerp(c.arcsOpacity, tgt.arcsOpacity, damp);
-    c.orbitLightMode = lerp(c.orbitLightMode, tgt.orbitLightMode, damp);
-    c.ambientIntensity = lerp(c.ambientIntensity, tgt.ambientIntensity, damp);
     c.bloomStrength = lerp(c.bloomStrength, tgt.bloomStrength, damp);
     c.globalOpacity = lerp(c.globalOpacity, tgt.globalOpacity, damp);
+    c.horizonIntensity = lerp(c.horizonIntensity, tgt.horizonIntensity, damp);
     c.spinSpeed = lerp(c.spinSpeed, tgt.spinSpeed, damp);
+    c.pointScaleBoost = lerp(c.pointScaleBoost, tgt.pointScaleBoost, damp);
 
-    this.tmpCoreColor.lerp(this.tmpTargetCoreColor, damp);
-    this.tmpAccentColor.lerp(this.tmpTargetAccentColor, damp);
-    this.tmpRimColor.lerp(this.tmpTargetRimColor, damp);
+    // Background horizon glow
+    this.bgMaterial.uniforms.uHorizon.value = c.horizonIntensity;
+    this.bgMaterial.uniforms.uMouse.value.set(this.mouseCurrent.x, this.mouseCurrent.y);
 
-    // Apply transforms to root sculpture
+    // Smooth sphere placement & mouse follow
     this.sphereRoot.position.set(
       c.posX + this.mouseCurrent.x * 0.14,
       c.posY - this.mouseCurrent.y * 0.1,
@@ -1020,85 +1058,65 @@ export class SphereSceneController {
     }
     this.sphereRoot.rotation.set(
       this.scrollState.rotX + this.mouseCurrent.y * 0.28,
-      this.scrollState.rotY + c.rotY + this.gsapSpinBoost + this.mouseCurrent.x * 0.36,
-      this.mouseCurrent.x * -0.08
+      this.scrollState.rotY + c.rotY + this.mouseCurrent.x * 0.34,
+      this.mouseCurrent.x * -0.06
     );
 
-    // Camera parallax + mode angle/FOV
+    // Camera parallax + angle/FOV
     this.camera.position.set(
-      c.camX + this.mouseCurrent.x * 0.24,
-      c.camY - this.mouseCurrent.y * 0.16,
+      c.camX + this.mouseCurrent.x * 0.2,
+      c.camY - this.mouseCurrent.y * 0.14,
       c.camZ
     );
-    this.camera.lookAt(c.posX * 0.32, c.posY * 0.32, 0);
+    this.camera.lookAt(c.posX * 0.28, c.posY * 0.28, 0);
 
     if (Math.abs(this.camera.fov - c.camFov) > 0.02) {
       this.camera.fov = c.camFov;
       this.camera.updateProjectionMatrix();
     }
 
-    // Update core PBR material
-    this.coreMaterial.color.copy(this.tmpCoreColor);
-    this.coreMaterial.metalness = c.coreMetalness;
-    this.coreMaterial.roughness = c.coreRoughness;
-    this.coreMaterial.opacity = c.coreOpacity * c.globalOpacity;
+    const scanY = Math.sin(this.elapsed * 2.0) * 1.55;
 
-    // Update energy Fresnel & shader displacement
-    const scanY = Math.sin(this.elapsed * 2.1) * 1.45;
-    this.energyMaterial.uniforms.uTime.value = this.elapsed;
-    this.energyMaterial.uniforms.uDisplace.value = c.displace;
-    this.energyMaterial.uniforms.uColor.value.copy(this.tmpAccentColor);
-    this.energyMaterial.uniforms.uRimColor.value.copy(this.tmpRimColor);
-    this.energyMaterial.uniforms.uIntensity.value = c.fresnelIntensity;
-    this.energyMaterial.uniforms.uScanActive.value = c.scanActive;
-    this.energyMaterial.uniforms.uScanY.value = scanY;
-    this.energyMaterial.uniforms.uGlobalOpacity.value = c.globalOpacity;
+    // Occlusion core opacity
+    this.occMaterial.opacity = 0.78 * c.globalOpacity;
+    this.occCore.visible = c.globalOpacity > 0.02;
 
-    // Wireframe & inner lattice layers (with slight rotational lag + Exploded View spread)
-    this.wireframeShell.scale.setScalar(c.wireScale);
-    this.wireframeShell.rotation.y = -this.elapsed * 0.05;
-    this.wireMaterial.uniforms.uTime.value = this.elapsed;
-    this.wireMaterial.uniforms.uDisplace.value = c.displace;
-    this.wireMaterial.uniforms.uColor.value.copy(this.tmpRimColor);
-    this.wireMaterial.uniforms.uOpacity.value = c.wireOpacity;
-    this.wireMaterial.uniforms.uScanActive.value = c.scanActive;
-    this.wireMaterial.uniforms.uScanY.value = scanY;
-    this.wireMaterial.uniforms.uGlobalOpacity.value = c.globalOpacity;
-
-    this.innerLattice.scale.setScalar(c.innerScale);
-    this.innerLattice.rotation.x = this.elapsed * 0.08;
-    this.innerMaterial.opacity = c.innerOpacity * c.globalOpacity;
-    this.innerLattice.visible = this.innerMaterial.opacity > 0.01;
-
-    // Update GPU particle uniforms (zero CPU particle loops!)
+    // Particle sphere uniforms
     const pu = this.particleMaterial.uniforms;
     pu.uTime.value = this.elapsed;
+    pu.uNoiseAmp.value = c.noiseAmp;
     pu.uScrollVel.value = this.scrollVelocity;
-    pu.uGlobeMorph.value = c.globeMorph;
+    pu.uPinkIntensity.value = c.pinkIntensity;
+    pu.uSurgeLevel.value = c.surgeLevel;
+    pu.uScanActive.value = c.scanActive;
+    pu.uScanY.value = scanY;
     pu.uExplode.value = c.explode;
-    pu.uScatter.value = c.scatter;
-    pu.uAccent.value.copy(this.tmpAccentColor);
+    pu.uGlobeMorph.value = c.globeMorph;
+    pu.uPointBoost.value = c.pointScaleBoost;
     pu.uGlobalOpacity.value = c.globalOpacity;
 
-    // Update lights (pointer follow vs orbit light demo in 04 Lights)
-    this.ambientLight.intensity = c.ambientIntensity;
-    this.accentLight.color.copy(this.tmpAccentColor);
+    // Geodesic wireframe cage & star glints
+    this.wireframeCage.scale.setScalar(c.wireScale);
+    this.vertexFlares.scale.setScalar(c.wireScale);
 
-    const orbitAngle = this.elapsed * 2.4;
-    const pointerX = c.posX + this.mouseCurrent.x * 3.0;
-    const pointerY = c.posY - this.mouseCurrent.y * 2.2;
-    const orbitX = c.posX + Math.cos(orbitAngle) * 3.1;
-    const orbitY = c.posY + Math.sin(orbitAngle * 0.7) * 1.6;
-    const orbitZ = Math.sin(orbitAngle) * 3.1 + 1.2;
+    const wu = this.wireMaterial.uniforms;
+    wu.uTime.value = this.elapsed;
+    wu.uNoiseAmp.value = c.noiseAmp;
+    wu.uBaseOpacity.value = c.wireOpacity;
+    wu.uSurgeLevel.value = c.surgeLevel;
+    wu.uPinkIntensity.value = c.pinkIntensity;
+    wu.uScanActive.value = c.scanActive;
+    wu.uScanY.value = scanY;
+    wu.uGlobalOpacity.value = c.globalOpacity;
 
-    this.pointerLight.position.set(
-      lerp(pointerX, orbitX, c.orbitLightMode),
-      lerp(pointerY, orbitY, c.orbitLightMode),
-      lerp(3.2, orbitZ, c.orbitLightMode)
-    );
-    this.pointerLight.intensity = lerp(3.2, 8.5, c.orbitLightMode);
+    const fu = this.flareMaterial.uniforms;
+    fu.uTime.value = this.elapsed;
+    fu.uNoiseAmp.value = c.noiseAmp;
+    fu.uSurgeLevel.value = c.surgeLevel;
+    fu.uPinkIntensity.value = c.pinkIntensity;
+    fu.uGlobalOpacity.value = c.globalOpacity;
 
-    // Update on-demand guides (skip draw calls when invisible)
+    // On-demand guides (0 draw calls when hidden)
     const gridEff = c.gridOpacity * c.globalOpacity;
     this.sceneGuides.visible = gridEff > 0.008;
     if (this.sceneGuides.visible) {
@@ -1114,25 +1132,12 @@ export class SphereSceneController {
     this.orbitalGuides.visible = orbEff > 0.008;
     if (this.orbitalGuides.visible) {
       for (let i = 0; i < this.orbitalMaterials.length; i++) {
-        this.orbitalMaterials[i].opacity = orbEff * (i % 2 === 0 ? 0.55 : 0.95);
+        this.orbitalMaterials[i].opacity = orbEff * (i % 2 === 0 ? 0.5 : 0.92);
       }
       for (let i = 0; i < this.orbitSatellites.length; i++) {
         const sObj = this.orbitSatellites[i];
         const a = this.elapsed * sObj.speed + sObj.phase;
         sObj.sat.position.set(Math.cos(a) * sObj.r, Math.sin(a) * sObj.r, 0);
-      }
-    }
-
-    const r3fEff = c.r3fOpacity * c.globalOpacity;
-    this.r3fGuides.visible = r3fEff > 0.008;
-    if (this.r3fGuides.visible) {
-      this.r3fGuides.rotation.y = this.elapsed * 0.35;
-      for (let i = 0; i < this.r3fMaterials.length; i++) {
-        this.r3fMaterials[i].opacity = r3fEff * (i % 2 === 0 ? 0.9 : 0.35);
-      }
-      for (let i = 0; i < this.r3fNodeMeshes.length; i++) {
-        this.r3fNodeMeshes[i].mesh.rotation.x = this.elapsed * 0.9;
-        this.r3fNodeMeshes[i].mesh.rotation.y = this.elapsed * 0.7;
       }
     }
 
@@ -1144,7 +1149,6 @@ export class SphereSceneController {
       }
     }
 
-    // Render with adaptive Bloom or direct fast path
     if (this.bloomEnabled && this.composer && this.bloomPass) {
       this.bloomPass.strength = c.bloomStrength;
       this.composer.render();
@@ -1155,12 +1159,17 @@ export class SphereSceneController {
 
   _tick(now) {
     if (this.isDisposed || this.isPaused) return;
+    if (this.isObscuredByLight) {
+      this.rafId = null;
+      return;
+    }
+
     this.rafId = requestAnimationFrame(this._tick);
 
     const dt = (now - this.lastTime) / 1000;
     this.lastTime = now;
 
-    // Rolling FPS monitor — auto-downgrade Bloom if sustained frame rate drops below 38 FPS
+    // Rolling FPS monitor — auto-downgrades Bloom if sustained FPS drops < 38
     if (this.bloomEnabled && dt > 0 && dt < 0.25) {
       this.fpsAccum += dt;
       this.fpsFrames += 1;
@@ -1172,6 +1181,7 @@ export class SphereSceneController {
             this.bloomEnabled = false;
             this.renderer.setPixelRatio(1);
             this.particleMaterial.uniforms.uPixelRatio.value = 1;
+            this.flareMaterial.uniforms.uPixelRatio.value = 1;
           }
         } else {
           this.lowFpsStrikes = 0;
@@ -1194,7 +1204,7 @@ export class SphereSceneController {
     } else {
       this.isPaused = false;
       this.lastTime = performance.now();
-      if (!this.reducedMotion && !this.isDisposed && !this.rafId) {
+      if (!this.reducedMotion && !this.isDisposed && !this.isObscuredByLight && !this.rafId) {
         this.rafId = requestAnimationFrame(this._tick);
       }
     }
@@ -1223,9 +1233,7 @@ export class SphereSceneController {
           Math.max(1, Math.floor(h * 0.5))
         );
       }
-      if (this.reducedMotion) {
-        this._renderFrame(0.016);
-      }
+      if (this.reducedMotion) this._renderFrame(0.016);
     }, 120);
   }
 }
