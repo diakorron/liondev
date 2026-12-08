@@ -4,13 +4,37 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Three.js — 3D-графика для веба</title>
-  <meta name="description" content="Базовый одностраничный гид по библиотеке Three.js: архитектура сцены, экосистема, сценарии применения и ресурсы для старта.">
+  <meta name="description" content="Интерактивный одностраничный гид по библиотеке Three.js: процедурная 3D-сцена, архитектура, экосистема, сценарии применения и ресурсы для старта.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "gsap": "https://esm.sh/gsap@3.12.5",
+        "gsap/ScrollTrigger": "https://esm.sh/gsap@3.12.5/ScrollTrigger",
+        "lenis": "https://esm.sh/lenis@1.1.18"
+      }
+    }
+  </script>
 </head>
 <body>
+  <!-- Fixed 3D background layer -->
+  <div class="webgl-backdrop" aria-hidden="true">
+    <canvas id="scene-canvas"></canvas>
+    <div class="webgl-fallback"></div>
+    <div class="grain-overlay"></div>
+  </div>
+
+  <!-- Live interactive mode indicator (subtle HUD badge) -->
+  <div class="scene-hud" id="scene-hud" aria-live="polite" aria-hidden="true">
+    <span class="scene-hud-dot"></span>
+    <span class="scene-hud-label" id="scene-hud-label">SPHERE // IDLE</span>
+  </div>
+
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="#top">
@@ -24,53 +48,60 @@
       </a>
 
       <nav class="main-nav" aria-label="Основная навигация">
-        <a href="#about">О библиотеке</a>
-        <a href="#architecture">Архитектура</a>
-        <a href="#ecosystem">Экосистема</a>
-        <a href="#use-cases">Применение</a>
-        <a href="#resources">Ресурсы</a>
+        <a href="#about" data-nav="about">О библиотеке</a>
+        <a href="#architecture" data-nav="architecture">Архитектура</a>
+        <a href="#ecosystem" data-nav="ecosystem">Экосистема</a>
+        <a href="#use-cases" data-nav="use-cases">Применение</a>
+        <a href="#resources" data-nav="resources">Ресурсы</a>
       </nav>
 
-      <a class="btn btn-outline btn-sm" href="https://threejs.org/docs/" target="_blank" rel="noopener noreferrer">
-        Документация
+      <a class="btn btn-outline btn-sm btn-roll" href="https://threejs.org/docs/" target="_blank" rel="noopener noreferrer">
+        <span class="btn-roll-inner" data-text="Документация">Документация</span>
       </a>
+    </div>
+    <div class="scroll-progress" aria-hidden="true">
+      <div class="scroll-progress-bar" id="scroll-progress-bar"></div>
     </div>
   </header>
 
-  <main id="top">
-    <section class="hero">
+  <main id="top" class="page-content">
+    <section class="hero" data-section="hero">
       <div class="container">
-        <p class="eyebrow">WEBGL &amp; WEBGPU · БИБЛИОТЕКА ДЛЯ БРАУЗЕРА</p>
-        <h1 class="hero-title">
-          Стандарт 3D-графики<br>для современного веба
-        </h1>
-        <p class="hero-subtitle">
-          Three.js — открытая JavaScript-библиотека, которая превращает сложные
-          низкоуровневые API видеокарты в понятный набор инструментов для создания
-          интерактивных 3D-сцен, визуализаций и веб-приложений прямо в браузере.
-        </p>
+        <div class="hero-copy">
+          <p class="eyebrow" data-scramble>WEBGL &amp; WEBGPU · БИБЛИОТЕКА ДЛЯ БРАУЗЕРА</p>
+          <h1 class="hero-title" data-reveal>
+            Стандарт 3D-графики<br>для современного веба
+          </h1>
+          <p class="hero-subtitle" data-reveal>
+            Three.js — открытая JavaScript-библиотека, которая превращает сложные
+            низкоуровневые API видеокарты в понятный набор инструментов для создания
+            интерактивных 3D-сцен, визуализаций и веб-приложений прямо в браузере.
+          </p>
 
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="#architecture">Как устроена сцена</a>
-          <a class="btn btn-outline" href="https://threejs.org/" target="_blank" rel="noopener noreferrer">
-            Официальный сайт
-          </a>
+          <div class="hero-actions" data-reveal>
+            <a class="btn btn-primary btn-roll" href="#architecture" data-scene-mode="hero-cta" data-mode-label="PREVIEW // WIREFRAME BOOST">
+              <span class="btn-roll-inner" data-text="Как устроена сцена">Как устроена сцена</span>
+            </a>
+            <a class="btn btn-outline btn-roll" href="https://threejs.org/" target="_blank" rel="noopener noreferrer">
+              <span class="btn-roll-inner" data-text="Официальный сайт">Официальный сайт</span>
+            </a>
+          </div>
         </div>
 
-        <dl class="metrics-grid" aria-label="Ключевые факты о Three.js">
-          <div class="metric-item">
+        <dl class="metrics-grid" aria-label="Ключевые факты о Three.js" data-reveal-group>
+          <div class="metric-item" data-reveal-item>
             <dt class="metric-label">Год создания</dt>
             <dd class="metric-value">2010</dd>
           </div>
-          <div class="metric-item">
+          <div class="metric-item" data-reveal-item>
             <dt class="metric-label">Лицензия</dt>
             <dd class="metric-value">MIT Open Source</dd>
           </div>
-          <div class="metric-item">
+          <div class="metric-item" data-reveal-item>
             <dt class="metric-label">Рендеринг</dt>
             <dd class="metric-value">WebGL / WebGPU</dd>
           </div>
-          <div class="metric-item">
+          <div class="metric-item" data-reveal-item>
             <dt class="metric-label">Формат моделей</dt>
             <dd class="metric-value">glTF / GLB</dd>
           </div>
@@ -78,21 +109,21 @@
       </div>
     </section>
 
-    <section id="about" class="section">
+    <section id="about" class="section" data-section="about">
       <div class="container">
         <div class="section-split">
-          <div class="section-head">
-            <p class="section-index">01 / О БИБЛИОТЕКЕ</p>
-            <h2 class="section-title">Зачем нужен Three.js</h2>
-            <p class="section-lead">
+          <div class="section-head section-sticky">
+            <p class="section-index" data-scramble>01 / О БИБЛИОТЕКЕ</p>
+            <h2 class="section-title" data-reveal>Зачем нужен Three.js</h2>
+            <p class="section-lead" data-reveal>
               Работать с WebGL напрямую сложно: даже для вывода простого куба
               требуются сотни строк математического кода и ручная настройка буферов.
               Three.js берет эту рутину на себя.
             </p>
           </div>
 
-          <div class="points-list">
-            <article class="point-card">
+          <div class="points-list" data-reveal-group>
+            <article class="point-card spotlight-card interactive-card" data-reveal-item data-scene-mode="about-abstraction" data-mode-label="ABOUT // WIREFRAME ABSTRACTION" tabindex="0">
               <h3>Понятная абстракция</h3>
               <p>
                 Вместо низкоуровневых матриц и буферов разработчик оперирует
@@ -101,7 +132,7 @@
               </p>
             </article>
 
-            <article class="point-card">
+            <article class="point-card spotlight-card interactive-card" data-reveal-item data-scene-mode="about-devices" data-mode-label="ABOUT // CROSS-DEVICE STABILITY" tabindex="0">
               <h3>Работает на любых устройствах</h3>
               <p>
                 Сцены запускаются в обычной вкладке браузера на Windows, macOS,
@@ -109,7 +140,7 @@
               </p>
             </article>
 
-            <article class="point-card">
+            <article class="point-card spotlight-card interactive-card" data-reveal-item data-scene-mode="about-webgpu" data-mode-label="ABOUT // WEBGPU ENERGY PULSE" tabindex="0">
               <h3>Готов к WebGPU</h3>
               <p>
                 Библиотека активно развивается, поддерживает современный
@@ -122,21 +153,25 @@
       </div>
     </section>
 
-    <section id="architecture" class="section">
+    <section id="architecture" class="section" data-section="architecture">
       <div class="container">
         <div class="section-header-row">
           <div>
-            <p class="section-index">02 / АРХИТЕКТУРА</p>
-            <h2 class="section-title">Из чего состоит 3D-сцена</h2>
+            <p class="section-index" data-scramble>02 / АРХИТЕКТУРА</p>
+            <h2 class="section-title" data-reveal>Из чего состоит 3D-сцена</h2>
           </div>
-          <p class="section-desc">
-            Шесть базовых компонентов, на которых строится любой проект на Three.js.
+          <p class="section-desc" data-reveal>
+            Шесть базовых компонентов Three.js. Наведите или нажмите на любую карточку,
+            чтобы увидеть этот слой в действии на 3D-сфере.
           </p>
         </div>
 
-        <div class="cards-grid cards-grid-3">
-          <article class="card">
-            <span class="card-num">01</span>
+        <div class="cards-grid cards-grid-3" data-reveal-group>
+          <article class="card spotlight-card interactive-card" data-reveal-item data-scene-mode="arch-scene" data-mode-label="01 // SCENE COORDINATES & GRID" tabindex="0">
+            <div class="card-top">
+              <span class="card-num">01</span>
+              <span class="card-cue">LIVE DEMO</span>
+            </div>
             <h3 class="card-title">Сцена (Scene)</h3>
             <p class="card-text">
               Корневой контейнер и система координат, внутри которой размещаются
@@ -144,8 +179,11 @@
             </p>
           </article>
 
-          <article class="card">
-            <span class="card-num">02</span>
+          <article class="card spotlight-card interactive-card" data-reveal-item data-scene-mode="arch-camera" data-mode-label="02 // CAMERA PERSPECTIVE & ANGLE" tabindex="0">
+            <div class="card-top">
+              <span class="card-num">02</span>
+              <span class="card-cue">LIVE DEMO</span>
+            </div>
             <h3 class="card-title">Камера (Camera)</h3>
             <p class="card-text">
               Определяет точку зрения пользователя: перспективная камера имитирует
@@ -153,8 +191,11 @@
             </p>
           </article>
 
-          <article class="card">
-            <span class="card-num">03</span>
+          <article class="card spotlight-card interactive-card" data-reveal-item data-scene-mode="arch-geometry" data-mode-label="03 // PBR MATERIAL & MESH" tabindex="0">
+            <div class="card-top">
+              <span class="card-num">03</span>
+              <span class="card-cue">LIVE DEMO</span>
+            </div>
             <h3 class="card-title">Геометрия и материалы</h3>
             <p class="card-text">
               Геометрия задает форму из вершин и треугольников, а материал описывает
@@ -162,8 +203,11 @@
             </p>
           </article>
 
-          <article class="card">
-            <span class="card-num">04</span>
+          <article class="card spotlight-card interactive-card" data-reveal-item data-scene-mode="arch-lights" data-mode-label="04 // DYNAMIC ORBIT LIGHTING" tabindex="0">
+            <div class="card-top">
+              <span class="card-num">04</span>
+              <span class="card-cue">LIVE DEMO</span>
+            </div>
             <h3 class="card-title">Освещение (Lights)</h3>
             <p class="card-text">
               Рассеянный, направленный и точечный свет вместе с HDRI-картами
@@ -171,8 +215,11 @@
             </p>
           </article>
 
-          <article class="card">
-            <span class="card-num">05</span>
+          <article class="card spotlight-card interactive-card" data-reveal-item data-scene-mode="arch-renderer" data-mode-label="05 // RENDERER WIREFRAME SCAN" tabindex="0">
+            <div class="card-top">
+              <span class="card-num">05</span>
+              <span class="card-cue">LIVE DEMO</span>
+            </div>
             <h3 class="card-title">Рендерер (Renderer)</h3>
             <p class="card-text">
               Объединяет сцену и камеру, отправляет геометрию на видеокарту через
@@ -180,8 +227,11 @@
             </p>
           </article>
 
-          <article class="card">
-            <span class="card-num">06</span>
+          <article class="card spotlight-card interactive-card" data-reveal-item data-scene-mode="arch-shaders" data-mode-label="06 // SHADER DISPLACEMENT & BLOOM" tabindex="0">
+            <div class="card-top">
+              <span class="card-num">06</span>
+              <span class="card-cue">LIVE DEMO</span>
+            </div>
             <h3 class="card-title">Шейдеры и постэффекты</h3>
             <p class="card-text">
               Программы для видеокарты, позволяющие создавать нестандартные
@@ -192,50 +242,50 @@
       </div>
     </section>
 
-    <section id="ecosystem" class="section">
+    <section id="ecosystem" class="section" data-section="ecosystem">
       <div class="container">
         <div class="section-header-row">
           <div>
-            <p class="section-index">03 / ЭКОСИСТЕМА</p>
-            <h2 class="section-title">С чем используют Three.js</h2>
+            <p class="section-index" data-scramble>03 / ЭКОСИСТЕМА</p>
+            <h2 class="section-title" data-reveal>С чем используют Three.js</h2>
           </div>
-          <p class="section-desc">
+          <p class="section-desc" data-reveal>
             Инструменты, которые чаще всего работают в связке с библиотекой в реальных проектах.
           </p>
         </div>
 
-        <div class="spec-table" role="list">
+        <div class="spec-table" role="list" data-reveal-group>
           <div class="spec-row spec-row-head" role="listitem">
             <span>Инструмент</span>
             <span>Назначение</span>
             <span>Когда выбирать</span>
           </div>
 
-          <div class="spec-row" role="listitem">
+          <div class="spec-row interactive-row" role="listitem" data-reveal-item data-scene-mode="eco-blender" data-mode-label="ECOSYSTEM // BLENDER POLYGON MESH" tabindex="0">
             <span class="spec-name">Blender + glTF / Draco</span>
             <span>Моделирование, текстуры и сжатие 3D-ассетов</span>
             <span>Когда нужны сложные кастомные модели с минимальным весом файла</span>
           </div>
 
-          <div class="spec-row" role="listitem">
+          <div class="spec-row interactive-row" role="listitem" data-reveal-item data-scene-mode="eco-r3f" data-mode-label="ECOSYSTEM // COMPONENT NODES" tabindex="0">
             <span class="spec-name">React Three Fiber</span>
             <span>Декларативная обертка над Three.js для React</span>
             <span>Когда 3D-сцена тесно связана с интерфейсом, формами и состоянием сайта</span>
           </div>
 
-          <div class="spec-row" role="listitem">
+          <div class="spec-row interactive-row" role="listitem" data-reveal-item data-scene-mode="eco-gsap" data-mode-label="ECOSYSTEM // GSAP ELASTIC MOTION" tabindex="0">
             <span class="spec-name">GSAP / Lenis</span>
             <span>Синхронизация скролла и раскадровка сцен</span>
             <span>Для презентационных лендингов с плавным переходом между экранами</span>
           </div>
 
-          <div class="spec-row" role="listitem">
+          <div class="spec-row interactive-row" role="listitem" data-reveal-item data-scene-mode="eco-rapier" data-mode-label="ECOSYSTEM // PARTICLE PHYSICS IMPULSE" tabindex="0">
             <span class="spec-name">Rapier / Cannon</span>
             <span>Физические движки для браузера</span>
             <span>Когда объектам нужны гравитация, столкновения, масса и упругость</span>
           </div>
 
-          <div class="spec-row" role="listitem">
+          <div class="spec-row interactive-row" role="listitem" data-reveal-item data-scene-mode="eco-spline" data-mode-label="ECOSYSTEM // SPLINE SOFT SHADING" tabindex="0">
             <span class="spec-name">Spline</span>
             <span>Визуальный 3D-редактор для веба</span>
             <span>Для быстрого прототипирования сцен без глубокого погружения в код</span>
@@ -244,21 +294,24 @@
       </div>
     </section>
 
-    <section id="use-cases" class="section">
+    <section id="use-cases" class="section" data-section="use-cases">
       <div class="container">
         <div class="section-header-row">
           <div>
-            <p class="section-index">04 / ПРИМЕНЕНИЕ</p>
-            <h2 class="section-title">Где это работает лучше всего</h2>
+            <p class="section-index" data-scramble>04 / ПРИМЕНЕНИЕ</p>
+            <h2 class="section-title" data-reveal>Где это работает лучше всего</h2>
           </div>
-          <p class="section-desc">
+          <p class="section-desc" data-reveal>
             Четыре практических направления, где 3D в браузере решает реальные задачи.
           </p>
         </div>
 
-        <div class="cards-grid cards-grid-2">
-          <article class="card card-lg">
-            <p class="card-tag">E-COMMERCE</p>
+        <div class="cards-grid cards-grid-2" data-reveal-group>
+          <article class="card card-lg spotlight-card interactive-card" data-reveal-item data-scene-mode="case-configurator" data-mode-label="USE CASE // MATERIAL CONFIGURATOR" tabindex="0">
+            <div class="card-top">
+              <p class="card-tag">E-COMMERCE</p>
+              <span class="card-cue">LIVE DEMO</span>
+            </div>
             <h3 class="card-title">Конфигураторы товаров</h3>
             <p class="card-text">
               Осмотр автомобилей, мебели, техники или кроссовок на 360 градусов со
@@ -266,8 +319,11 @@
             </p>
           </article>
 
-          <article class="card card-lg">
-            <p class="card-tag">BRANDING</p>
+          <article class="card card-lg spotlight-card interactive-card" data-reveal-item data-scene-mode="case-exploded" data-mode-label="USE CASE // EXPLODED VIEW" tabindex="0">
+            <div class="card-top">
+              <p class="card-tag">BRANDING</p>
+              <span class="card-cue">LIVE DEMO</span>
+            </div>
             <h3 class="card-title">Продуктовые лендинги</h3>
             <p class="card-text">
               Наглядная демонстрация устройства продукта: взрыв-схемы, акценты на
@@ -275,8 +331,11 @@
             </p>
           </article>
 
-          <article class="card card-lg">
-            <p class="card-tag">DATA &amp; MAPS</p>
+          <article class="card card-lg spotlight-card interactive-card" data-reveal-item data-scene-mode="case-globe" data-mode-label="USE CASE // DATA GLOBE NETWORK" tabindex="0">
+            <div class="card-top">
+              <p class="card-tag">DATA &amp; MAPS</p>
+              <span class="card-cue">LIVE DEMO</span>
+            </div>
             <h3 class="card-title">Визуализация данных и карт</h3>
             <p class="card-text">
               Интерактивные глобусы, сетевые графы, архитектурные планы зданий и
@@ -284,8 +343,11 @@
             </p>
           </article>
 
-          <article class="card card-lg">
-            <p class="card-tag">EDUCATION</p>
+          <article class="card card-lg spotlight-card interactive-card" data-reveal-item data-scene-mode="case-orbits" data-mode-label="USE CASE // ORBITAL SIMULATION" tabindex="0">
+            <div class="card-top">
+              <p class="card-tag">EDUCATION</p>
+              <span class="card-cue">LIVE DEMO</span>
+            </div>
             <h3 class="card-title">Обучение и симуляции</h3>
             <p class="card-text">
               Наглядные модели физических явлений, молекул, механизмов и виртуальные
@@ -296,20 +358,20 @@
       </div>
     </section>
 
-    <section id="resources" class="section section-last">
+    <section id="resources" class="section section-last" data-section="resources">
       <div class="container">
-        <div class="cta-box">
+        <div class="cta-box spotlight-card">
           <div class="cta-content">
-            <p class="section-index">05 / С ЧЕГО НАЧАТЬ</p>
-            <h2 class="section-title">Проверенные ресурсы для изучения</h2>
-            <p class="section-lead">
+            <p class="section-index" data-scramble>05 / С ЧЕГО НАЧАТЬ</p>
+            <h2 class="section-title" data-reveal>Проверенные ресурсы для изучения</h2>
+            <p class="section-lead" data-reveal>
               Официальные материалы и базовые инструменты, с которых удобно начать
               знакомство с Three.js и 3D-графикой для веба.
             </p>
           </div>
 
-          <div class="resources-list">
-            <a class="resource-item" href="https://threejs.org/docs/" target="_blank" rel="noopener noreferrer">
+          <div class="resources-list" data-reveal-group>
+            <a class="resource-item" href="https://threejs.org/docs/" target="_blank" rel="noopener noreferrer" data-reveal-item data-scene-mode="resource-focus" data-mode-label="RESOURCES // DOCUMENTATION">
               <div>
                 <span class="resource-title">Документация Three.js</span>
                 <span class="resource-url">threejs.org/docs</span>
@@ -317,7 +379,7 @@
               <span class="resource-arrow" aria-hidden="true">↗</span>
             </a>
 
-            <a class="resource-item" href="https://threejs.org/examples/" target="_blank" rel="noopener noreferrer">
+            <a class="resource-item" href="https://threejs.org/examples/" target="_blank" rel="noopener noreferrer" data-reveal-item data-scene-mode="resource-focus" data-mode-label="RESOURCES // EXAMPLES GALLERY">
               <div>
                 <span class="resource-title">Официальная галерея примеров</span>
                 <span class="resource-url">threejs.org/examples</span>
@@ -325,7 +387,7 @@
               <span class="resource-arrow" aria-hidden="true">↗</span>
             </a>
 
-            <a class="resource-item" href="https://threejs-journey.com/" target="_blank" rel="noopener noreferrer">
+            <a class="resource-item" href="https://threejs-journey.com/" target="_blank" rel="noopener noreferrer" data-reveal-item data-scene-mode="resource-focus" data-mode-label="RESOURCES // THREE.JS JOURNEY">
               <div>
                 <span class="resource-title">Three.js Journey (курс Бруно Симона)</span>
                 <span class="resource-url">threejs-journey.com</span>
@@ -333,7 +395,7 @@
               <span class="resource-arrow" aria-hidden="true">↗</span>
             </a>
 
-            <a class="resource-item" href="https://www.blender.org/" target="_blank" rel="noopener noreferrer">
+            <a class="resource-item" href="https://www.blender.org/" target="_blank" rel="noopener noreferrer" data-reveal-item data-scene-mode="resource-focus" data-mode-label="RESOURCES // BLENDER 3D">
               <div>
                 <span class="resource-title">Blender — бесплатный 3D-редактор</span>
                 <span class="resource-url">blender.org</span>
@@ -346,9 +408,9 @@
     </section>
   </main>
 
-  <footer class="site-footer">
+  <footer class="site-footer" data-section="footer">
     <div class="container footer-inner">
-      <p class="footer-copy">THREE.JS // Базовый обзорный одностраничник</p>
+      <p class="footer-copy">THREE.JS // Интерактивный обзорный одностраничник</p>
       <div class="footer-links">
         <a href="#top">Наверх</a>
         <a href="#architecture">Архитектура</a>
@@ -357,5 +419,7 @@
       </div>
     </div>
   </footer>
+
+  <script type="module" src="./js/main.js"></script>
 </body>
 </html>
