@@ -3,27 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>3D Sphere</title>
+  <title>3D Object</title>
   <link rel="stylesheet" href="styles.css">
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "lenis": "https://esm.sh/lenis@1.1.18"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
       }
     }
   </script>
 </head>
 <body>
-  <div class="stage" aria-hidden="true">
-    <canvas id="sphere-canvas"></canvas>
-    <div class="grain"></div>
-  </div>
-
-  <!-- Clean scrollable track driving smooth rotation & scale -->
-  <div class="scroll-track" aria-hidden="true"></div>
-
+  <canvas id="canvas"></canvas>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>
