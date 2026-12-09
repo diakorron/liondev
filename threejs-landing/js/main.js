@@ -60,7 +60,7 @@ loader.setDRACOLoader(dracoLoader);
 let mixer = null;
 
 loader.load(
-  './Untitled5.glb',
+  './cube5.glb',
   (gltf) => {
     const root = gltf.scene;
     scene.add(root);
@@ -97,7 +97,7 @@ loader.load(
   },
   undefined,
   (err) => {
-    console.error('Failed to load Untitled5.glb:', err);
+    console.error('Failed to load cube5.glb:', err);
   }
 );
 
