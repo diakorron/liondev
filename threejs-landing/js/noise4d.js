@@ -120,15 +120,12 @@ export function blenderNoise4D(x, y, z, w, scale = 0.8, distortion = 1.0) {
 }
 
 /**
- * Seamless C1-continuous, constant-variance 100-frame loop along W (W span = 1.640).
- * phase is in [0, 1), corresponding to frame 0..100.
+ * Seamless C1-continuous, constant-variance 100-frame loop along W returning raw normalized factor in [0, 1].
  */
-export function loopedBlenderScale(x, y, z, phase, {
+export function loopedNoiseFactor(x, y, z, phase, {
   wSpan = 1.64,
   noiseScale = 0.8,
   distortion = 1.0,
-  toMin = -0.4,
-  toMax = 1.65,
 } = {}) {
   const t = phase - Math.floor(phase);
   const w1 = t * wSpan;
@@ -145,9 +142,44 @@ export function loopedBlenderScale(x, y, z, phase, {
   const wB = s * s;
   const norm = Math.sqrt(wA * wA + wB * wB);
 
-  const factor = Math.max(0, Math.min(1, 0.5 + (wA * n1 + wB * n2) / norm));
+  return Math.max(0, Math.min(1, 0.5 + (wA * n1 + wB * n2) / norm));
+}
+
+/**
+ * Seamless C1-continuous, constant-variance 100-frame loop along W (W span = 1.640).
+ * phase is in [0, 1), corresponding to frame 0..100.
+ */
+export function loopedBlenderScale(x, y, z, phase, {
+  wSpan = 1.64,
+  noiseScale = 0.8,
+  distortion = 1.0,
+  toMin = -0.4,
+  toMax = 1.65,
+} = {}) {
+  const factor = loopedNoiseFactor(x, y, z, phase, { wSpan, noiseScale, distortion });
 
   // Blender Map Range (0..1 -> -0.400 .. 1.650), clamped >= 0 so shrunk spheres vanish cleanly without inverting
   const mapped = toMin + factor * (toMax - toMin);
   return mapped > 0.001 ? mapped : 0.0;
+}
+
+/**
+ * Occasional localized 4D-noise "color explosion" intensity in [0, 1].
+ * Most regions stay 0 (calm blue), while high-threshold pockets periodically flare up and fade out.
+ */
+export function loopedColorBurst(x, y, z, burstPhase) {
+  // Offset spatial coordinates so color bursts happen independently from size waves
+  const nField = loopedNoiseFactor(x + 6.7, y - 4.3, z + 9.1, burstPhase, {
+    wSpan: 4.2,
+    noiseScale: 1.65,
+    distortion: 0.45,
+  });
+
+  // Temporal gate so explosions erupt in distinct waves with calm breathing pauses in between
+  const gate = 0.5 + 0.5 * Math.sin(burstPhase * Math.PI * 4 - 0.7);
+  const threshold = 0.76 - gate * 0.14; // oscillates between 0.62 (active burst) and 0.76 (calm)
+
+  if (nField <= threshold) return 0;
+  const norm = Math.min(1, (nField - threshold) / (0.82 - threshold));
+  return norm * norm * (3 - 2 * norm);
 }

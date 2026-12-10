@@ -3,12 +3,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { loopedBlenderScale } from './noise4d.js';
+import { loopedBlenderScale, loopedColorBurst } from './noise4d.js';
 
-// Seamless 100-frame loop (24 FPS = ~4.17s per cycle)
+// Seamless 100-frame loop (24 FPS = ~4.17s per cycle; color bursts use a 2x cycle ~8.33s)
 const LOOP_FRAMES = 100;
 const BLENDER_FPS = 24;
 const LOOP_DURATION_SEC = LOOP_FRAMES / BLENDER_FPS;
+const BURST_DURATION_SEC = LOOP_DURATION_SEC * 2;
 
 // Parameters extracted from project1.blend
 const INNER_STATIC_SCALE = 0.045;
@@ -21,12 +22,14 @@ const OUTER_NOISE_PARAMS = {
   toMax: 0.064,
 };
 
-// Proportional mouse-radius growth + red material shift
+// Proportional mouse-radius growth + red/fiery material shift & noise bursts
 const MOUSE_PARAMS = {
-  radius: 0.48,      // 3D influence radius around cursor on cube face
-  maxBoost: 0.038,   // Proportional scale boost on outer cubes
-  maxScale: 0.078,   // Clean upper cap for outer cubes
-  hotColor: '#ff1f34', // Target vibrant red color right under cursor
+  radius: 0.48,        // 3D influence radius around cursor on cube face
+  maxBoost: 0.038,     // Proportional scale boost on outer cubes
+  burstBoost: 0.016,   // Extra kinetic scale pop during 4D noise color explosions
+  maxScale: 0.078,     // Clean upper cap for outer cubes
+  hotColor: '#ff1f38', // Vibrant crimson-red
+  coreFlareColor: '#ff8a1e', // Fiery orange-gold at the epicenter of bursts
 };
 
 const canvas = document.getElementById('canvas');
@@ -127,6 +130,15 @@ const tmpMat = new THREE.Matrix4();
 const tmpColor = new THREE.Color();
 const baseBlueColor = new THREE.Color(0.0, 0.1845, 1.0);
 const hotRedColor = new THREE.Color(MOUSE_PARAMS.hotColor);
+const coreFlareColor = new THREE.Color(MOUSE_PARAMS.coreFlareColor);
+
+function applyHeatColor(heat) {
+  if (heat <= 0.72) {
+    tmpColor.lerpColors(baseBlueColor, hotRedColor, heat / 0.72);
+  } else {
+    tmpColor.lerpColors(hotRedColor, coreFlareColor, (heat - 0.72) / 0.28);
+  }
+}
 
 const raycaster = new THREE.Raycaster();
 const localRay = new THREE.Ray();
@@ -185,7 +197,7 @@ function computeHoverLocalPoint(instancedMesh) {
   return false;
 }
 
-function updateCubes(phase, dt = 0.016) {
+function updateCubes(phase, burstPhase, dt = 0.016) {
   if (!nestedSculpture) return;
   const {
     instancedMesh,
@@ -195,6 +207,7 @@ function updateCubes(phase, dt = 0.016) {
     outerPoints,
     outerCount,
     outerHeats,
+    outerScaleBoosts,
   } = nestedSculpture;
   const e = tmpMat.elements;
 
@@ -208,28 +221,35 @@ function updateCubes(phase, dt = 0.016) {
   const invRadius = 1 / MOUSE_PARAMS.radius;
   let colorsDirty = false;
 
-  // 1. Inner cubes: scale stays 100% static, color shifts proportionally toward red near cursor
+  // 1. Inner cubes: static scale, color reacts to both cursor proximity and occasional 4D noise bursts
   for (let i = 0; i < innerCount; i++) {
-    let targetHeat = 0;
+    const ix = innerPoints[i * 3];
+    const iy = innerPoints[i * 3 + 1];
+    const iz = innerPoints[i * 3 + 2];
+
+    let mouseHeat = 0;
     if (hasHover) {
-      tmpCubePos.set(innerPoints[i * 3], innerPoints[i * 3 + 1], innerPoints[i * 3 + 2]);
+      tmpCubePos.set(ix, iy, iz);
       const dist = tmpCubePos.distanceTo(hoverLocal3D);
       if (dist < MOUSE_PARAMS.radius) {
         const t = 1 - dist * invRadius;
-        targetHeat = t * t * (3 - 2 * t) * pointerStrength * 0.85;
+        mouseHeat = t * t * (3 - 2 * t) * pointerStrength * 0.85;
       }
     }
+
+    const burstHeat = loopedColorBurst(ix, iy, iz, burstPhase) * 0.85;
+    const targetHeat = Math.max(mouseHeat, burstHeat);
 
     if (targetHeat > 0.0005 || innerHeats[i] > 0.0005) {
       innerHeats[i] += (targetHeat - innerHeats[i]) * smoothFactor;
       if (innerHeats[i] < 0.0005 && targetHeat === 0) innerHeats[i] = 0;
-      tmpColor.lerpColors(baseBlueColor, hotRedColor, innerHeats[i]);
+      applyHeatColor(innerHeats[i]);
       instancedMesh.setColorAt(i, tmpColor);
       colorsDirty = true;
     }
   }
 
-  // 2. Outer cubes: 100-frame 4D noise scale + proportional mouse-radius growth + proportional red color shift
+  // 2. Outer cubes: 100-frame 4D noise scale + cursor growth/redness + occasional 4D noise color explosions
   for (let i = 0; i < outerCount; i++) {
     const cx = outerPoints[i * 3];
     const cy = outerPoints[i * 3 + 1];
@@ -237,29 +257,33 @@ function updateCubes(phase, dt = 0.016) {
 
     const baseScale = loopedBlenderScale(cx, cy, cz, phase, OUTER_NOISE_PARAMS);
 
-    let targetHeat = 0;
+    let mouseHeat = 0;
     if (hasHover) {
       tmpCubePos.set(cx, cy, cz);
       const dist = tmpCubePos.distanceTo(hoverLocal3D);
       if (dist < MOUSE_PARAMS.radius) {
         const t = 1 - dist * invRadius;
-        targetHeat = t * t * (3 - 2 * t) * pointerStrength;
+        mouseHeat = t * t * (3 - 2 * t) * pointerStrength;
       }
     }
+
+    const burstHeat = loopedColorBurst(cx, cy, cz, burstPhase);
+    const targetHeat = Math.min(1, mouseHeat + burstHeat * (1 - mouseHeat * 0.65));
 
     const prevHeat = outerHeats[i];
     if (targetHeat > 0.0005 || prevHeat > 0.0005) {
       outerHeats[i] += (targetHeat - prevHeat) * smoothFactor;
       if (outerHeats[i] < 0.0005 && targetHeat === 0) outerHeats[i] = 0;
-      tmpColor.lerpColors(baseBlueColor, hotRedColor, outerHeats[i]);
+      applyHeatColor(outerHeats[i]);
       instancedMesh.setColorAt(innerCount + i, tmpColor);
       colorsDirty = true;
     }
 
-    const s = Math.min(
-      MOUSE_PARAMS.maxScale,
-      baseScale + outerHeats[i] * MOUSE_PARAMS.maxBoost
-    );
+    const targetScaleBoost =
+      mouseHeat * MOUSE_PARAMS.maxBoost + burstHeat * MOUSE_PARAMS.burstBoost;
+    outerScaleBoosts[i] += (targetScaleBoost - outerScaleBoosts[i]) * smoothFactor;
+
+    const s = Math.min(MOUSE_PARAMS.maxScale, baseScale + outerScaleBoosts[i]);
 
     e[0] = s;  e[4] = 0;  e[8]  = 0;  e[12] = cx;
     e[1] = 0;  e[5] = s;  e[9]  = 0;  e[13] = cy;
@@ -373,9 +397,10 @@ loader.load(
       outerPoints: outerData.points,
       outerCount: outerData.count,
       outerHeats: new Float32Array(outerData.count),
+      outerScaleBoosts: new Float32Array(outerData.count),
     };
 
-    updateCubes(0, 0.016);
+    updateCubes(0, 0, 0.016);
     scene.add(instancedMesh);
 
     const box = new THREE.Box3();
@@ -426,7 +451,8 @@ function animate() {
   elapsed += dt;
 
   const loopPhase = (elapsed / LOOP_DURATION_SEC) % 1.0;
-  updateCubes(loopPhase, dt);
+  const burstPhase = (elapsed / BURST_DURATION_SEC) % 1.0;
+  updateCubes(loopPhase, burstPhase, dt);
 
   controls.update();
   renderer.render(scene, camera);
