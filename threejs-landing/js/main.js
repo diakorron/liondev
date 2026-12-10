@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { loopedBlenderScale, loopedColorBurst } from './noise4d.js';
@@ -80,20 +81,26 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.05;
 controls.enablePan = true;
 
-// Pure uncompressed GLB loader: zero Draco WASM download, zero Web Workers, instant parse
+// GLTFLoader + lightweight local MeshoptDecoder (fast WASM decode, zero Web Workers)
 const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
 
 function extractLocalGridPoints(gridMesh) {
   const posAttr = gridMesh.geometry.getAttribute('position');
   if (!posAttr) return null;
 
+  // Apply node scale (required when KHR_mesh_quantization stores positions in normalized [-1..1] Int16)
+  const sx = gridMesh.scale.x;
+  const sy = gridMesh.scale.y;
+  const sz = gridMesh.scale.z;
+
   const seen = new Set();
   const unique = [];
 
   for (let i = 0; i < posAttr.count; i++) {
-    const x = posAttr.getX(i);
-    const y = posAttr.getY(i);
-    const z = posAttr.getZ(i);
+    const x = posAttr.getX(i) * sx;
+    const y = posAttr.getY(i) * sy;
+    const z = posAttr.getZ(i) * sz;
     const key = `${Math.round(x * 10000)},${Math.round(y * 10000)},${Math.round(z * 10000)}`;
     if (!seen.has(key)) {
       seen.add(key);
@@ -403,7 +410,6 @@ loader.load(
     };
 
     const unitGeo = unitMesh.geometry.clone();
-    unitGeo.center();
 
     outerMesh.updateMatrixWorld(true);
     const tiltQuat = outerMesh.getWorldQuaternion(new THREE.Quaternion());
@@ -412,11 +418,13 @@ loader.load(
     const solidGeo = coreMesh
       ? coreMesh.geometry.clone()
       : new THREE.BoxGeometry(0.82, 0.82, 0.82);
-    solidGeo.center();
     const solidMat = unitMesh.material.clone();
     solidMat.color.copy(baseBlueColor).multiplyScalar(0.55);
     const solidCoreObj = new THREE.Mesh(solidGeo, solidMat);
     solidCoreObj.quaternion.copy(tiltQuat);
+    if (coreMesh) {
+      solidCoreObj.scale.copy(coreMesh.scale);
+    }
     scene.add(solidCoreObj);
 
     // 2. Single InstancedMesh = 1 GPU Draw Call for all 976 beveled cubes
