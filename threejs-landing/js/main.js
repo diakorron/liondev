@@ -19,6 +19,13 @@ const NOISE_PARAMS = {
   toMax: 1.65,       // Map Range To Max = 1.650
 };
 
+// Mouse proximity scaling: points within MOUSE_RADIUS grow proportionally to closeness
+const MOUSE_PARAMS = {
+  radius: 0.46,      // 3D influence radius around the cursor (in model units; cube is 1.0)
+  maxBoost: 0.95,    // Maximum scale boost right under the cursor
+  maxScale: 2.05,    // Soft upper limit so spheres stay clean and crisp
+};
+
 const canvas = document.getElementById('canvas');
 
 const renderer = new THREE.WebGLRenderer({
@@ -148,18 +155,87 @@ function resolveBaseAndElement(root) {
 
 let animatedCube = null;
 const tmpMat = new THREE.Matrix4();
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2(99, 99);
+const pointerSmooth = new THREE.Vector2(99, 99);
+const viewPlane = new THREE.Plane();
+const camForward = new THREE.Vector3();
+const originVec = new THREE.Vector3(0, 0, 0);
+const hoverPoint3D = new THREE.Vector3();
+const tmpSpherePos = new THREE.Vector3();
+const cubeHitBox = new THREE.Box3(
+  new THREE.Vector3(-0.55, -0.55, -0.55),
+  new THREE.Vector3(0.55, 0.55, 0.55)
+);
 
-function updateInstancedNoise(phase) {
+let pointerActive = false;
+let pointerStrength = 0;
+
+window.addEventListener(
+  'pointermove',
+  (e) => {
+    const nx = (e.clientX / window.innerWidth) * 2 - 1;
+    const ny = -(e.clientY / window.innerHeight) * 2 + 1;
+    pointerNDC.set(nx, ny);
+    if (!pointerActive) {
+      pointerSmooth.set(nx, ny);
+      pointerActive = true;
+    }
+  },
+  { passive: true }
+);
+
+const releasePointer = () => {
+  pointerActive = false;
+};
+document.addEventListener('pointerleave', releasePointer);
+window.addEventListener('blur', releasePointer);
+
+function computeHoverPoint3D() {
+  raycaster.setFromCamera(pointerSmooth, camera);
+  // Prefer exact hit on the front face of the cube; fall back to view-aligned plane near edges
+  if (raycaster.ray.intersectBox(cubeHitBox, hoverPoint3D)) {
+    return true;
+  }
+  camera.getWorldDirection(camForward);
+  viewPlane.setFromNormalAndCoplanarPoint(camForward, originVec);
+  return raycaster.ray.intersectPlane(viewPlane, hoverPoint3D) !== null;
+}
+
+function updateInstancedNoise(phase, dt = 0.016) {
   if (!animatedCube) return;
-  const { instancedMesh, centers, count } = animatedCube;
+  const { instancedMesh, centers, hoverBoosts, count } = animatedCube;
   const e = tmpMat.elements;
+
+  const smoothFactor = 1 - Math.exp(-12 * dt);
+  pointerStrength += ((pointerActive ? 1 : 0) - pointerStrength) * (1 - Math.exp(-8 * dt));
+  if (pointerActive) {
+    pointerSmooth.lerp(pointerNDC, 1 - Math.exp(-18 * dt));
+  }
+
+  const hasHover = pointerStrength > 0.002 && computeHoverPoint3D();
+  const invRadius = 1 / MOUSE_PARAMS.radius;
 
   for (let i = 0; i < count; i++) {
     const cx = centers[i * 3];
     const cy = centers[i * 3 + 1];
     const cz = centers[i * 3 + 2];
 
-    const s = loopedBlenderScale(cx, cy, cz, phase, NOISE_PARAMS);
+    const baseScale = loopedBlenderScale(cx, cy, cz, phase, NOISE_PARAMS);
+
+    let targetBoost = 0;
+    if (hasHover) {
+      tmpSpherePos.set(cx, cy, cz);
+      const dist = tmpSpherePos.distanceTo(hoverPoint3D);
+      if (dist < MOUSE_PARAMS.radius) {
+        // Smooth proportional falloff: 1.0 right at cursor -> 0.0 at radius edge
+        const t = 1 - dist * invRadius;
+        targetBoost = t * t * (3 - 2 * t) * MOUSE_PARAMS.maxBoost * pointerStrength;
+      }
+    }
+
+    hoverBoosts[i] += (targetBoost - hoverBoosts[i]) * smoothFactor;
+    const s = Math.min(MOUSE_PARAMS.maxScale, baseScale + hoverBoosts[i]);
 
     // Direct 4x4 uniform scale + translation matrix write (zero quaternion overhead)
     e[0] = s;  e[4] = 0;  e[8]  = 0;  e[12] = cx;
@@ -195,13 +271,14 @@ loader.load(
     animatedCube = {
       instancedMesh,
       centers: extracted.centers,
+      hoverBoosts: new Float32Array(extracted.count),
       count: extracted.count,
     };
 
-    updateInstancedNoise(0);
+    updateInstancedNoise(0, 0.016);
     scene.add(instancedMesh);
 
-    // Frame camera automatically based on BaseShape bounds
+    // Frame camera & fit raycast hit box automatically based on BaseShape bounds
     const box = new THREE.Box3();
     const p = new THREE.Vector3();
     for (let i = 0; i < extracted.count; i++) {
@@ -212,6 +289,7 @@ loader.load(
       );
       box.expandByPoint(p);
     }
+    cubeHitBox.copy(box).expandByScalar(0.05);
 
     const size = box.getSize(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z) || 1;
@@ -248,7 +326,7 @@ function animate() {
   elapsed += dt;
 
   const loopPhase = (elapsed / LOOP_DURATION_SEC) % 1.0;
-  updateInstancedNoise(loopPhase);
+  updateInstancedNoise(loopPhase, dt);
 
   controls.update();
   renderer.render(scene, camera);
