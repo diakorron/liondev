@@ -4,12 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>3D Object</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
+  <link rel="modulepreload" href="./vendor/three/build/three.module.min.js">
+  <link rel="modulepreload" href="./vendor/three/addons/loaders/GLTFLoader.js">
+  <link rel="modulepreload" href="./vendor/three/addons/utils/BufferGeometryUtils.js">
+  <link rel="modulepreload" href="./vendor/three/addons/controls/OrbitControls.js">
+  <link rel="modulepreload" href="./vendor/three/addons/environments/RoomEnvironment.js">
+  <link rel="modulepreload" href="./js/noise4d.js">
+  <link rel="preload" href="./clearlyCube3.glb" as="fetch" crossorigin="anonymous">
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        "three": "./vendor/three/build/three.module.min.js",
+        "three/addons/": "./vendor/three/addons/"
       }
     }
   </script>
