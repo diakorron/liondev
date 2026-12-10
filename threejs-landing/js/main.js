@@ -10,25 +10,23 @@ const LOOP_FRAMES = 100;
 const BLENDER_FPS = 24;
 const LOOP_DURATION_SEC = LOOP_FRAMES / BLENDER_FPS;
 
-// Exact parameters extracted from project1.blend:
-// - Inner static grid ('UNDER'): Size 0.85m, Scale = 0.045 on 2m beveled UnitCube
-// - Outer animated grid ('Plane'): Size 1.00m, 4D Noise (Scale 1.5, Detail 0, Distortion 0)
-//   -> ColorRamp (0.1136 -> 0.000, 0.9182 -> 0.066)
+// Parameters extracted from project1.blend
 const INNER_STATIC_SCALE = 0.045;
 
 const OUTER_NOISE_PARAMS = {
-  wSpan: 2.4,        // Smooth 4D W travel across 100 frames
-  noiseScale: 1.5,   // Noise Texture Scale = 1.500
-  distortion: 0.0,   // Noise Texture Distortion = 0.000
-  toMin: -0.009,     // Matches ColorRamp black stop at 0.1136 (clamped >= 0)
-  toMax: 0.064,      // Matches ColorRamp white stop (0.066) at 0.9182
+  wSpan: 2.4,
+  noiseScale: 1.5,
+  distortion: 0.0,
+  toMin: -0.009,
+  toMax: 0.064,
 };
 
-// Proportional mouse-radius growth on outer cubes (calibrated to 2.0m UnitCube scale)
+// Proportional mouse-radius growth + red material shift
 const MOUSE_PARAMS = {
-  radius: 0.46,      // 3D radius around cursor on cube face (cube size = 1.0m)
-  maxBoost: 0.038,   // Proportional growth right under cursor
-  maxScale: 0.078,   // Clean upper cap so neighboring beveled cubes stay distinct
+  radius: 0.48,      // 3D influence radius around cursor on cube face
+  maxBoost: 0.038,   // Proportional scale boost on outer cubes
+  maxScale: 0.078,   // Clean upper cap for outer cubes
+  hotColor: '#ff1f34', // Target vibrant red color right under cursor
 };
 
 const canvas = document.getElementById('canvas');
@@ -83,10 +81,6 @@ dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5
 const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
 
-/**
- * Extracts deduplicated local-space vertex positions centered around (0, 0, 0)
- * so all instanced cubes align flush with the tilted grid's orientation.
- */
 function extractLocalGridPoints(gridMesh) {
   const posAttr = gridMesh.geometry.getAttribute('position');
   if (!posAttr) return null;
@@ -130,6 +124,10 @@ function extractLocalGridPoints(gridMesh) {
 
 let nestedSculpture = null;
 const tmpMat = new THREE.Matrix4();
+const tmpColor = new THREE.Color();
+const baseBlueColor = new THREE.Color(0.0, 0.1845, 1.0);
+const hotRedColor = new THREE.Color(MOUSE_PARAMS.hotColor);
+
 const raycaster = new THREE.Raycaster();
 const localRay = new THREE.Ray();
 const invMeshMatrix = new THREE.Matrix4();
@@ -168,10 +166,6 @@ const releasePointer = () => {
 document.addEventListener('pointerleave', releasePointer);
 window.addEventListener('blur', releasePointer);
 
-/**
- * Raycasts against the tilted cube in its local coordinate space so front-face hover
- * matches the exact tilted faces at any OrbitControls camera angle.
- */
 function computeHoverLocalPoint(instancedMesh) {
   raycaster.setFromCamera(pointerSmooth, camera);
   instancedMesh.updateMatrixWorld();
@@ -191,9 +185,17 @@ function computeHoverLocalPoint(instancedMesh) {
   return false;
 }
 
-function updateOuterCubes(phase, dt = 0.016) {
+function updateCubes(phase, dt = 0.016) {
   if (!nestedSculpture) return;
-  const { instancedMesh, innerCount, outerPoints, outerCount, hoverBoosts } = nestedSculpture;
+  const {
+    instancedMesh,
+    innerPoints,
+    innerCount,
+    innerHeats,
+    outerPoints,
+    outerCount,
+    outerHeats,
+  } = nestedSculpture;
   const e = tmpMat.elements;
 
   const smoothFactor = 1 - Math.exp(-12 * dt);
@@ -204,9 +206,30 @@ function updateOuterCubes(phase, dt = 0.016) {
 
   const hasHover = pointerStrength > 0.002 && computeHoverLocalPoint(instancedMesh);
   const invRadius = 1 / MOUSE_PARAMS.radius;
+  let colorsDirty = false;
 
-  // Only update the animated outer instances [innerCount .. innerCount + outerCount - 1];
-  // static inner instances [0 .. innerCount - 1] stay untouched at 0 CPU cost!
+  // 1. Inner cubes: scale stays 100% static, color shifts proportionally toward red near cursor
+  for (let i = 0; i < innerCount; i++) {
+    let targetHeat = 0;
+    if (hasHover) {
+      tmpCubePos.set(innerPoints[i * 3], innerPoints[i * 3 + 1], innerPoints[i * 3 + 2]);
+      const dist = tmpCubePos.distanceTo(hoverLocal3D);
+      if (dist < MOUSE_PARAMS.radius) {
+        const t = 1 - dist * invRadius;
+        targetHeat = t * t * (3 - 2 * t) * pointerStrength * 0.85;
+      }
+    }
+
+    if (targetHeat > 0.0005 || innerHeats[i] > 0.0005) {
+      innerHeats[i] += (targetHeat - innerHeats[i]) * smoothFactor;
+      if (innerHeats[i] < 0.0005 && targetHeat === 0) innerHeats[i] = 0;
+      tmpColor.lerpColors(baseBlueColor, hotRedColor, innerHeats[i]);
+      instancedMesh.setColorAt(i, tmpColor);
+      colorsDirty = true;
+    }
+  }
+
+  // 2. Outer cubes: 100-frame 4D noise scale + proportional mouse-radius growth + proportional red color shift
   for (let i = 0; i < outerCount; i++) {
     const cx = outerPoints[i * 3];
     const cy = outerPoints[i * 3 + 1];
@@ -214,18 +237,29 @@ function updateOuterCubes(phase, dt = 0.016) {
 
     const baseScale = loopedBlenderScale(cx, cy, cz, phase, OUTER_NOISE_PARAMS);
 
-    let targetBoost = 0;
+    let targetHeat = 0;
     if (hasHover) {
       tmpCubePos.set(cx, cy, cz);
       const dist = tmpCubePos.distanceTo(hoverLocal3D);
       if (dist < MOUSE_PARAMS.radius) {
         const t = 1 - dist * invRadius;
-        targetBoost = t * t * (3 - 2 * t) * MOUSE_PARAMS.maxBoost * pointerStrength;
+        targetHeat = t * t * (3 - 2 * t) * pointerStrength;
       }
     }
 
-    hoverBoosts[i] += (targetBoost - hoverBoosts[i]) * smoothFactor;
-    const s = Math.min(MOUSE_PARAMS.maxScale, baseScale + hoverBoosts[i]);
+    const prevHeat = outerHeats[i];
+    if (targetHeat > 0.0005 || prevHeat > 0.0005) {
+      outerHeats[i] += (targetHeat - prevHeat) * smoothFactor;
+      if (outerHeats[i] < 0.0005 && targetHeat === 0) outerHeats[i] = 0;
+      tmpColor.lerpColors(baseBlueColor, hotRedColor, outerHeats[i]);
+      instancedMesh.setColorAt(innerCount + i, tmpColor);
+      colorsDirty = true;
+    }
+
+    const s = Math.min(
+      MOUSE_PARAMS.maxScale,
+      baseScale + outerHeats[i] * MOUSE_PARAMS.maxBoost
+    );
 
     e[0] = s;  e[4] = 0;  e[8]  = 0;  e[12] = cx;
     e[1] = 0;  e[5] = s;  e[9]  = 0;  e[13] = cy;
@@ -236,18 +270,23 @@ function updateOuterCubes(phase, dt = 0.016) {
   }
 
   instancedMesh.instanceMatrix.needsUpdate = true;
+  if (colorsDirty && instancedMesh.instanceColor) {
+    instancedMesh.instanceColor.needsUpdate = true;
+  }
 }
 
 loader.load(
   './clearlyCube3.glb',
   (gltf) => {
     let unitMesh = null;
+    let coreMesh = null;
     let innerMesh = null;
     let outerMesh = null;
 
     gltf.scene.traverse((child) => {
       if (!child.isMesh) return;
       if (/unitcube/i.test(child.name)) unitMesh = child;
+      else if (/solidcore/i.test(child.name)) coreMesh = child;
       else if (/innergrid/i.test(child.name)) innerMesh = child;
       else if (/outergrid/i.test(child.name)) outerMesh = child;
     });
@@ -261,20 +300,47 @@ loader.load(
     const outerData = extractLocalGridPoints(outerMesh);
     if (!innerData || !outerData) return;
 
+    // Extract original Blender 'Blue' baseColor, then set material.color to white
+    // so per-instance color (instanceColor) controls full RGB (including red channel!)
+    const instMat = unitMesh.material.clone();
+    baseBlueColor.copy(instMat.color);
+    instMat.color.setRGB(1, 1, 1);
+
+    // Subtle warm crimson emissive lift proportional to redness so shaded sides glow red cleanly too
+    instMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        #ifdef USE_INSTANCING_COLOR
+          totalEmissiveRadiance += vec3(0.28, 0.015, 0.03) * smoothstep(0.05, 1.0, vColor.r);
+        #endif`
+      );
+    };
+
     const unitGeo = unitMesh.geometry.clone();
     unitGeo.center();
 
-    const totalInstances = innerData.count + outerData.count;
-
-    // 1 single InstancedMesh = 1 GPU Draw Call for all 976 beveled cubes (488 static inner + 488 animated outer)
-    const instancedMesh = new THREE.InstancedMesh(unitGeo, unitMesh.material, totalInstances);
-    instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-
-    // Preserve the exact tilted orientation from Blender's scene
     outerMesh.updateMatrixWorld(true);
-    instancedMesh.quaternion.copy(outerMesh.getWorldQuaternion(new THREE.Quaternion()));
+    const tiltQuat = outerMesh.getWorldQuaternion(new THREE.Quaternion());
 
-    // Write static inner cubes once
+    // 1. Add the simple 8-vertex inner SolidCore cube so there are zero see-through holes
+    const solidGeo = coreMesh
+      ? coreMesh.geometry.clone()
+      : new THREE.BoxGeometry(0.82, 0.82, 0.82);
+    solidGeo.center();
+    const solidMat = unitMesh.material.clone();
+    solidMat.color.copy(baseBlueColor).multiplyScalar(0.55);
+    const solidCoreObj = new THREE.Mesh(solidGeo, solidMat);
+    solidCoreObj.quaternion.copy(tiltQuat);
+    scene.add(solidCoreObj);
+
+    // 2. Single InstancedMesh for all 976 beveled cubes (488 static inner + 488 animated outer)
+    const totalInstances = innerData.count + outerData.count;
+    const instancedMesh = new THREE.InstancedMesh(unitGeo, instMat, totalInstances);
+    instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    instancedMesh.quaternion.copy(tiltQuat);
+
+    // Initialize static inner matrices & default blue instance colors for all 976 cubes
     const e = tmpMat.elements;
     const sIn = INNER_STATIC_SCALE;
     for (let i = 0; i < innerData.count; i++) {
@@ -288,20 +354,30 @@ loader.load(
       e[3] = 0;   e[7] = 0;   e[11] = 0;   e[15] = 1;
 
       instancedMesh.setMatrixAt(i, tmpMat);
+      instancedMesh.setColorAt(i, baseBlueColor);
+    }
+
+    for (let i = 0; i < outerData.count; i++) {
+      instancedMesh.setColorAt(innerData.count + i, baseBlueColor);
+    }
+    if (instancedMesh.instanceColor) {
+      instancedMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      instancedMesh.instanceColor.needsUpdate = true;
     }
 
     nestedSculpture = {
       instancedMesh,
+      innerPoints: innerData.points,
       innerCount: innerData.count,
+      innerHeats: new Float32Array(innerData.count),
       outerPoints: outerData.points,
       outerCount: outerData.count,
-      hoverBoosts: new Float32Array(outerData.count),
+      outerHeats: new Float32Array(outerData.count),
     };
 
-    updateOuterCubes(0, 0.016);
+    updateCubes(0, 0.016);
     scene.add(instancedMesh);
 
-    // Fit local raycast box & camera distance cleanly
     const box = new THREE.Box3();
     const p = new THREE.Vector3();
     for (let i = 0; i < outerData.count; i++) {
@@ -331,6 +407,7 @@ loader.load(
 
     innerMesh.geometry.dispose();
     outerMesh.geometry.dispose();
+    if (coreMesh) coreMesh.geometry.dispose();
   },
   undefined,
   (err) => {
@@ -349,7 +426,7 @@ function animate() {
   elapsed += dt;
 
   const loopPhase = (elapsed / LOOP_DURATION_SEC) % 1.0;
-  updateOuterCubes(loopPhase, dt);
+  updateCubes(loopPhase, dt);
 
   controls.update();
   renderer.render(scene, camera);
