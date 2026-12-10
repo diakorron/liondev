@@ -10,7 +10,7 @@ const LOOP_FRAMES = 100;
 const BLENDER_FPS = 24;
 const LOOP_DURATION_SEC = LOOP_FRAMES / BLENDER_FPS;
 
-// Exact parameters from the Blender Geometry Nodes screenshot
+// Exact parameters from the Blender Geometry Nodes setup
 const NOISE_PARAMS = {
   wSpan: 1.64,       // Mix A = 1.640 -> B = 0.000
   noiseScale: 0.8,   // Noise Texture Scale = 0.800
@@ -18,8 +18,6 @@ const NOISE_PARAMS = {
   toMin: -0.4,       // Map Range To Min = -0.400 (clamped >= 0)
   toMax: 1.65,       // Map Range To Max = 1.650
 };
-
-const BASE_ICOSPHERE_RADIUS = 0.05; // Blender Ico Sphere Radius = 0.05 m
 
 const canvas = document.getElementById('canvas');
 
@@ -32,24 +30,26 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.setClearColor('#08090d', 1);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.06;
+renderer.toneMappingExposure = 1.15;
 
 const scene = new THREE.Scene();
 
+// Studio PBR environment + crisp 3-point lighting so dark-blue metallic facets gleam cleanly
 const pmrem = new THREE.PMREMGenerator(renderer);
 const envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environment = envTexture;
+scene.environmentIntensity = 1.35;
 pmrem.dispose();
 
-const keyLight = new THREE.DirectionalLight('#ffffff', 2.2);
+const keyLight = new THREE.DirectionalLight('#ffffff', 2.8);
 keyLight.position.set(4, 6, 5);
 scene.add(keyLight);
 
-const fillLight = new THREE.DirectionalLight('#9ab4ff', 0.95);
+const fillLight = new THREE.DirectionalLight('#7ea8ff', 1.6);
 fillLight.position.set(-5, 2, -3);
 scene.add(fillLight);
 
-const rimLight = new THREE.DirectionalLight('#6d88ff', 1.15);
+const rimLight = new THREE.DirectionalLight('#4f7cff', 2.0);
 rimLight.position.set(0, -4, -5);
 scene.add(rimLight);
 
@@ -73,156 +73,80 @@ const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
 
 /**
- * Extracts individual realized icosphere instances (centers + normalized 0.05m unit geometry)
- * directly from cube5.glb so all 488 spheres can be animated in 1 GPU draw call via InstancedMesh.
+ * Extracts unique vertex positions from a base shape mesh (e.g. 600 face verts -> 488 unique cube points)
+ * centered around (0, 0, 0).
  */
-function buildInstancedSpheresFromMesh(sourceMesh) {
-  const geo = sourceMesh.geometry;
-  const posAttr = geo.getAttribute('position');
-  const normAttr = geo.getAttribute('normal');
-  const indexAttr = geo.getIndex();
-  if (!posAttr || !indexAttr) return null;
+function extractUniquePoints(baseMesh) {
+  baseMesh.updateMatrixWorld(true);
+  const posAttr = baseMesh.geometry.getAttribute('position');
+  if (!posAttr) return null;
 
-  const vertCount = posAttr.count;
-  const parent = new Int32Array(vertCount).fill(-1);
+  const seen = new Set();
+  const unique = [];
+  const v = new THREE.Vector3();
 
-  const find = (x) => {
-    while (parent[x] >= 0) x = parent[x];
-    return x;
-  };
-  const union = (a, b) => {
-    a = find(a);
-    b = find(b);
-    if (a !== b) {
-      if (parent[a] > parent[b]) {
-        const tmp = a;
-        a = b;
-        b = tmp;
-      }
-      parent[a] += parent[b];
-      parent[b] = a;
-    }
-  };
-
-  // Group triangles belonging to the same sphere
-  for (let i = 0; i < indexAttr.count; i += 3) {
-    const i0 = indexAttr.getX(i);
-    const i1 = indexAttr.getX(i + 1);
-    const i2 = indexAttr.getX(i + 2);
-    union(i0, i1);
-    union(i1, i2);
-  }
-
-  // Merge split flat-shaded vertices sharing identical 3D positions
-  const posMap = new Map();
-  for (let i = 0; i < vertCount; i++) {
-    const key = `${posAttr.getX(i).toFixed(5)},${posAttr.getY(i).toFixed(5)},${posAttr.getZ(i).toFixed(5)}`;
-    const prev = posMap.get(key);
-    if (prev !== undefined) union(i, prev);
-    else posMap.set(key, i);
-  }
-
-  const groups = new Map();
-  for (let i = 0; i < vertCount; i++) {
-    const root = find(i);
-    let list = groups.get(root);
-    if (!list) {
-      list = [];
-      groups.set(root, list);
-    }
-    list.push(i);
-  }
-
-  const sphereCount = groups.size;
-  if (sphereCount < 2) return null;
-
-  const centers = new Float32Array(sphereCount * 3);
-  let bestVerts = null;
-  let bestRadius = 0;
-  let bestCenter = [0, 0, 0];
-
-  let sIdx = 0;
-  for (const verts of groups.values()) {
-    let cx = 0;
-    let cy = 0;
-    let cz = 0;
-    for (let k = 0; k < verts.length; k++) {
-      const v = verts[k];
-      cx += posAttr.getX(v);
-      cy += posAttr.getY(v);
-      cz += posAttr.getZ(v);
-    }
-    cx /= verts.length;
-    cy /= verts.length;
-    cz /= verts.length;
-
-    centers[sIdx * 3] = cx;
-    centers[sIdx * 3 + 1] = cy;
-    centers[sIdx * 3 + 2] = cz;
-
-    let maxR = 0;
-    for (let k = 0; k < verts.length; k++) {
-      const v = verts[k];
-      const r = Math.hypot(posAttr.getX(v) - cx, posAttr.getY(v) - cy, posAttr.getZ(v) - cz);
-      if (r > maxR) maxR = r;
-    }
-
-    if (maxR > bestRadius) {
-      bestRadius = maxR;
-      bestVerts = verts;
-      bestCenter = [cx, cy, cz];
-    }
-    sIdx++;
-  }
-
-  // Reconstruct 1 clean normalized 0.05m faceted icosphere directly from the largest sphere in cube5.glb
-  const vertSet = new Map();
-  bestVerts.forEach((origIdx, localIdx) => vertSet.set(origIdx, localIdx));
-
-  const normScale = BASE_ICOSPHERE_RADIUS / (bestRadius || BASE_ICOSPHERE_RADIUS);
-  const unitPositions = new Float32Array(bestVerts.length * 3);
-  const unitNormals = normAttr ? new Float32Array(bestVerts.length * 3) : null;
-
-  for (let k = 0; k < bestVerts.length; k++) {
-    const v = bestVerts[k];
-    unitPositions[k * 3] = (posAttr.getX(v) - bestCenter[0]) * normScale;
-    unitPositions[k * 3 + 1] = (posAttr.getY(v) - bestCenter[1]) * normScale;
-    unitPositions[k * 3 + 2] = (posAttr.getZ(v) - bestCenter[2]) * normScale;
-
-    if (unitNormals) {
-      unitNormals[k * 3] = normAttr.getX(v);
-      unitNormals[k * 3 + 1] = normAttr.getY(v);
-      unitNormals[k * 3 + 2] = normAttr.getZ(v);
+  for (let i = 0; i < posAttr.count; i++) {
+    v.fromBufferAttribute(posAttr, i).applyMatrix4(baseMesh.matrixWorld);
+    const key = `${Math.round(v.x * 10000)},${Math.round(v.y * 10000)},${Math.round(v.z * 10000)}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(v.x, v.y, v.z);
     }
   }
 
-  const localIndices = [];
-  for (let i = 0; i < indexAttr.count; i += 3) {
-    const a = vertSet.get(indexAttr.getX(i));
-    const b = vertSet.get(indexAttr.getX(i + 1));
-    const c = vertSet.get(indexAttr.getX(i + 2));
-    if (a !== undefined && b !== undefined && c !== undefined) {
-      localIndices.push(a, b, c);
-    }
+  // Center point cloud cleanly at origin
+  const count = unique.length / 3;
+  let cx = 0;
+  let cy = 0;
+  let cz = 0;
+  for (let i = 0; i < count; i++) {
+    cx += unique[i * 3];
+    cy += unique[i * 3 + 1];
+    cz += unique[i * 3 + 2];
+  }
+  cx /= count;
+  cy /= count;
+  cz /= count;
+
+  const centers = new Float32Array(unique.length);
+  for (let i = 0; i < count; i++) {
+    centers[i * 3] = unique[i * 3] - cx;
+    centers[i * 3 + 1] = unique[i * 3 + 1] - cy;
+    centers[i * 3 + 2] = unique[i * 3 + 2] - cz;
   }
 
-  const unitGeo = new THREE.BufferGeometry();
-  unitGeo.setAttribute('position', new THREE.BufferAttribute(unitPositions, 3));
-  if (unitNormals) {
-    unitGeo.setAttribute('normal', new THREE.BufferAttribute(unitNormals, 3));
-  } else {
-    unitGeo.computeVertexNormals();
+  return { centers, count };
+}
+
+/**
+ * Identifies BaseShape (point carrier) and Element (single instance template) in the loaded GLB.
+ */
+function resolveBaseAndElement(root) {
+  const meshes = [];
+  root.traverse((child) => {
+    if (child.isMesh) meshes.push(child);
+  });
+  if (meshes.length < 2) return null;
+
+  const byName = (pattern) => meshes.find((m) => pattern.test(m.name));
+  let elemMesh = byName(/^(element|ico|sphere|instance|unit)/i);
+  let baseMesh = byName(/^(baseshape|base|cube|grid|points)$/i);
+
+  // Fallback by vertex count: base point carrier has more vertices than single element template
+  if (!baseMesh || !elemMesh || baseMesh === elemMesh) {
+    const sorted = [...meshes].sort(
+      (a, b) =>
+        (b.geometry.getAttribute('position')?.count || 0) -
+        (a.geometry.getAttribute('position')?.count || 0)
+    );
+    baseMesh = sorted[0];
+    elemMesh = sorted[1];
   }
-  unitGeo.setIndex(localIndices);
 
-  const instancedMesh = new THREE.InstancedMesh(unitGeo, sourceMesh.material, sphereCount);
-  instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-
-  return { instancedMesh, centers, count: sphereCount };
+  return { baseMesh, elemMesh };
 }
 
 let animatedCube = null;
-let mixer = null;
 const tmpMat = new THREE.Matrix4();
 
 function updateInstancedNoise(phase) {
@@ -237,7 +161,7 @@ function updateInstancedNoise(phase) {
 
     const s = loopedBlenderScale(cx, cy, cz, phase, NOISE_PARAMS);
 
-    // Direct 4x4 uniform scale + translation matrix write (zero trig/quaternion overhead)
+    // Direct 4x4 uniform scale + translation matrix write (zero quaternion overhead)
     e[0] = s;  e[4] = 0;  e[8]  = 0;  e[12] = cx;
     e[1] = 0;  e[5] = s;  e[9]  = 0;  e[13] = cy;
     e[2] = 0;  e[6] = 0;  e[10] = s;  e[14] = cz;
@@ -249,62 +173,67 @@ function updateInstancedNoise(phase) {
 }
 
 loader.load(
-  './cube5.glb',
+  './clearlyCube2.glb',
   (gltf) => {
-    const root = gltf.scene;
-
-    // Center & frame camera around the loaded model
-    const box = new THREE.Box3().setFromObject(root);
-    if (!box.isEmpty()) {
-      const center = box.getCenter(new THREE.Vector3());
-      const size = box.getSize(new THREE.Vector3());
-      root.position.sub(center);
-
-      const maxDim = Math.max(size.x, size.y, size.z) || 1;
-      const fovRad = THREE.MathUtils.degToRad(camera.fov);
-      const dist = (maxDim / (2 * Math.tan(fovRad / 2))) * 1.65;
-
-      camera.near = Math.max(0.001, dist / 100);
-      camera.far = dist * 100;
-      camera.position.set(dist * 0.72, dist * 0.5, dist * 0.92);
-      camera.updateProjectionMatrix();
-
-      controls.target.set(0, 0, 0);
-      controls.minDistance = maxDim * 0.35;
-      controls.maxDistance = dist * 6;
-      controls.update();
+    const pair = resolveBaseAndElement(gltf.scene);
+    if (!pair) {
+      scene.add(gltf.scene);
+      return;
     }
 
-    // Find main mesh in cube5.glb and upgrade it to real-time 100-frame looped InstancedMesh
-    let targetMesh = null;
-    root.traverse((child) => {
-      if (child.isMesh && !targetMesh) targetMesh = child;
-    });
+    const { baseMesh, elemMesh } = pair;
+    const extracted = extractUniquePoints(baseMesh);
+    if (!extracted || extracted.count === 0) return;
 
-    if (targetMesh) {
-      const built = buildInstancedSpheresFromMesh(targetMesh);
-      if (built) {
-        animatedCube = built;
-        built.instancedMesh.position.copy(targetMesh.position);
-        built.instancedMesh.quaternion.copy(targetMesh.quaternion);
-        built.instancedMesh.scale.copy(targetMesh.scale);
-        targetMesh.parent.add(built.instancedMesh);
-        targetMesh.parent.remove(targetMesh);
-        targetMesh.geometry.dispose();
-        updateInstancedNoise(0);
-      }
+    // Clone element geometry centered at its own local origin so instancing aligns cleanly
+    const elemGeo = elemMesh.geometry.clone();
+    elemGeo.center();
+
+    const instancedMesh = new THREE.InstancedMesh(elemGeo, elemMesh.material, extracted.count);
+    instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    animatedCube = {
+      instancedMesh,
+      centers: extracted.centers,
+      count: extracted.count,
+    };
+
+    updateInstancedNoise(0);
+    scene.add(instancedMesh);
+
+    // Frame camera automatically based on BaseShape bounds
+    const box = new THREE.Box3();
+    const p = new THREE.Vector3();
+    for (let i = 0; i < extracted.count; i++) {
+      p.set(
+        extracted.centers[i * 3],
+        extracted.centers[i * 3 + 1],
+        extracted.centers[i * 3 + 2]
+      );
+      box.expandByPoint(p);
     }
 
-    scene.add(root);
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z) || 1;
+    const fovRad = THREE.MathUtils.degToRad(camera.fov);
+    const dist = (maxDim / (2 * Math.tan(fovRad / 2))) * 1.65;
 
-    if (gltf.animations && gltf.animations.length > 0) {
-      mixer = new THREE.AnimationMixer(root);
-      gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
-    }
+    camera.near = Math.max(0.001, dist / 100);
+    camera.far = dist * 100;
+    camera.position.set(dist * 0.72, dist * 0.5, dist * 0.92);
+    camera.updateProjectionMatrix();
+
+    controls.target.set(0, 0, 0);
+    controls.minDistance = maxDim * 0.35;
+    controls.maxDistance = dist * 6;
+    controls.update();
+
+    // Free unused source base geometry
+    baseMesh.geometry.dispose();
   },
   undefined,
   (err) => {
-    console.error('Failed to load cube5.glb:', err);
+    console.error('Failed to load clearlyCube2.glb:', err);
   }
 );
 
@@ -318,11 +247,9 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
 
-  // Seamless 100-frame loop (0.0 -> 1.0 every 100 frames at 24 FPS)
   const loopPhase = (elapsed / LOOP_DURATION_SEC) % 1.0;
   updateInstancedNoise(loopPhase);
 
-  if (mixer) mixer.update(dt);
   controls.update();
   renderer.render(scene, camera);
 }
