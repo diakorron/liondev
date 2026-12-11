@@ -17,6 +17,23 @@
     href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;500;600&display=swap"
     rel="stylesheet"
   />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./threejs-landing/vendor/three/build/three.module.min.js",
+        "three/addons/": "./threejs-landing/vendor/three/addons/"
+      }
+    }
+  </script>
+  <link rel="modulepreload" href="./threejs-landing/vendor/three/build/three.module.min.js" />
+  <link rel="modulepreload" href="./threejs-landing/vendor/three/addons/loaders/GLTFLoader.js" />
+  <link rel="modulepreload" href="./threejs-landing/vendor/three/addons/libs/meshopt_decoder.module.js" />
+  <link rel="modulepreload" href="./threejs-landing/vendor/three/addons/utils/BufferGeometryUtils.js" />
+  <link rel="modulepreload" href="./threejs-landing/vendor/three/addons/controls/OrbitControls.js" />
+  <link rel="modulepreload" href="./threejs-landing/vendor/three/addons/environments/RoomEnvironment.js" />
+  <link rel="modulepreload" href="./threejs-landing/js/noise4d.js" />
+  <link rel="modulepreload" href="./threejs-landing/js/cube-avatar.js" />
+  <link rel="preload" href="./threejs-landing/clearlyCube3.glb" as="fetch" crossorigin="anonymous" />
   <style>
     :root {
       --sky-top: #040914;
@@ -322,6 +339,50 @@
       transform: translate(2px, -1px);
     }
 
+    /* Bottom-right interactive 3D Cube Avatar */
+    .cube-avatar {
+      position: fixed;
+      right: clamp(16px, 3vw, 32px);
+      bottom: clamp(16px, 3vw, 32px);
+      width: clamp(150px, 19vw, 230px);
+      height: clamp(150px, 19vw, 230px);
+      z-index: 5;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle at 50% 54%,
+        rgba(56, 189, 248, 0.16) 0%,
+        rgba(59, 91, 254, 0.06) 46%,
+        transparent 72%
+      );
+      touch-action: none;
+    }
+
+    #cube-avatar-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      opacity: 0;
+      transition: opacity 0.65s ease;
+    }
+
+    #cube-avatar-canvas.is-ready {
+      opacity: 1;
+    }
+
+    #cube-avatar-canvas:active {
+      cursor: grabbing;
+    }
+
+    @media (max-width: 520px) {
+      .cube-avatar {
+        width: 132px;
+        height: 132px;
+        right: 12px;
+        bottom: 12px;
+      }
+    }
+
     @keyframes auroraDriftOne {
       0% {
         transform: translate3d(-4%, 0, 0) rotate(-4deg) scale(1);
@@ -477,6 +538,18 @@
       <span>t.me/lion_dev</span>
     </a>
   </main>
+
+  <div class="cube-avatar" aria-label="Интерактивный 3D-куб">
+    <canvas id="cube-avatar-canvas"></canvas>
+  </div>
+
+  <script type="module">
+    import { mountCubeAvatar } from "./threejs-landing/js/cube-avatar.js";
+    mountCubeAvatar(
+      document.getElementById("cube-avatar-canvas"),
+      "./threejs-landing/clearlyCube3.glb"
+    );
+  </script>
 
   <script>
     (() => {
